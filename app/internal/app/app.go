@@ -33,8 +33,6 @@ import (
 	"tunnelapp/internal/tun"
 )
 
-const ProbeURL = "https://www.gstatic.com/generate_204"
-
 type Config struct {
 	Bundle      string // optional bundle given on the command line
 	PubKey      ed25519.PublicKey
@@ -101,7 +99,7 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.payload = p
-	sysproxy.SetVPNDomains(p.VPNDomains)
+	applySettings(p)
 	a.src, _ = profile.Load(dir)
 	if p.Expired() || !p.Active() {
 		a.lastRefresh.Store(0) // ask for a fresh one at the first save tick
@@ -386,8 +384,8 @@ func (a *App) SetMode(m string) error {
 			}
 			break
 		}
-		cfg, err := tun.Config(tun.Options{Mixed: a.cfg.Listen, ServerIPs: ips, RUDomains: sysproxy.RUDomains,
-			VPNDomains: sysproxy.VPNDomains(), RuleSetDir: a.dir})
+		cfg, err := tun.Config(tun.Options{Mixed: a.cfg.Listen, ServerIPs: ips, RUDomains: sysproxy.RUDomains(),
+			VPNDomains: sysproxy.VPNDomains(), DNS: sysproxy.DNS(), GeoIPURL: sysproxy.GeoIPURL(), RuleSetDir: a.dir})
 		if err != nil {
 			return err
 		}
@@ -465,7 +463,7 @@ func (a *App) probeOne(v *selector.Variant) {
 	cl := &http.Client{Transport: tr, Timeout: 10 * time.Second}
 	var ttfb time.Duration
 	t0 := time.Now()
-	req, _ := http.NewRequest("GET", ProbeURL, nil)
+	req, _ := http.NewRequest("GET", sysproxy.CheckURL(), nil)
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(),
 		&httptrace.ClientTrace{GotFirstResponseByte: func() { ttfb = time.Since(t0) }}))
 	resp, err := cl.Do(req)
@@ -623,9 +621,8 @@ func (a *App) apply(pl *bundle.Payload, raw []byte) error {
 	a.mu.Lock()
 	a.payload, a.variants = pl, vs
 	a.mu.Unlock()
-	if sysproxy.SetVPNDomains(pl.VPNDomains) {
-		Logf("sites through the VPN: %d", len(sysproxy.VPNDomains()))
-		if a.Mode() == ModeTUN { // the TUN rules carry the list: start it again with the new one
+	if applySettings(pl) {
+		if a.Mode() == ModeTUN { // the TUN config carries these settings: start it again with the new ones
 			go func() {
 				if err := a.SetMode(ModeOff); err == nil {
 					if err := a.SetMode(ModeTUN); err != nil {
@@ -761,4 +758,48 @@ func (t *telemetry) emit(ev front.Event) {
 	}
 	f.Write(append(b, '\n'))
 	f.Close()
+}
+
+// applySettings puts the profile's settings in force (each falls back to its built-in default when absent) and
+// reports whether one that the TUN config carries changed.
+func applySettings(p *bundle.Payload) bool {
+	tunChanged := false
+	if sysproxy.SetVPNDomains(p.VPNDomains) {
+		Logf("sites through the VPN: %d", len(sysproxy.VPNDomains()))
+		tunChanged = true
+	}
+	if sysproxy.SetDNS(p.DNS) {
+		d := sysproxy.DNS()
+		if d == "" {
+			d = "DoH 1.1.1.1"
+		}
+		Logf("DNS through the tunnel: %s", d)
+		tunChanged = true
+	}
+	if sysproxy.SetRUDomains(p.RUDomains) {
+		Logf("Russian zones (direct): %d", len(sysproxy.RUDomains()))
+		tunChanged = true
+	}
+	if sysproxy.SetGeoIPURL(p.GeoIPURL) {
+		Logf("GeoIP rule set: %s", sysproxy.GeoIPURL())
+		tunChanged = true
+	}
+	if sysproxy.SetDirectDNS(p.DirectDNS) {
+		Logf("direct DNS for Russian names: %s", sysproxy.DirectDNS())
+	}
+	if sysproxy.SetCheckURL(p.CheckURL) {
+		Logf("path check: %s", sysproxy.CheckURL())
+	}
+	if sysproxy.SetSpeedURL(p.SpeedURL) {
+		Logf("speed check: %s", map[bool]string{true: sysproxy.SpeedTemplate(), false: "built in"}[sysproxy.SpeedTemplate() != ""])
+	}
+	return tunChanged
+}
+
+// speedURL: the profile's download template for this many bytes, or the app's own URL.
+func speedURL(def string, size int64) string {
+	if t := sysproxy.SpeedTemplate(); t != "" {
+		return strings.ReplaceAll(t, "{bytes}", strconv.FormatInt(size, 10))
+	}
+	return def
 }

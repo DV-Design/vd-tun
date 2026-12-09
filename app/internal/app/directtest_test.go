@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"tunnelapp/internal/sysproxy"
 )
 
 // socks5: a minimal no-auth SOCKS5 CONNECT server that dials the requested address.
@@ -129,5 +131,16 @@ func TestVerdict(t *testing.T) {
 		if got := verdict(&c.r, c.froze); got != c.want {
 			t.Errorf("%+v froze %d: %s, want %s", c.r, c.froze, got, c.want)
 		}
+	}
+}
+
+func TestSpeedURLFromProfile(t *testing.T) {
+	defer sysproxy.SetSpeedURL("")
+	if speedURL("https://own/x", 5) != "https://own/x" {
+		t.Fatal("without a profile template the app's URL is used")
+	}
+	sysproxy.SetSpeedURL("https://speed.example/down?bytes={bytes}")
+	if u := speedURL("https://own/x", 200000); u != "https://speed.example/down?bytes=200000" {
+		t.Fatalf("template: %s", u)
 	}
 }

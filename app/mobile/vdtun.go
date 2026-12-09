@@ -130,7 +130,8 @@ func StartTun(fd int, mtu int) string {
 		st.Close()
 		st = nil
 	}
-	h = mobiletun.New(mobiletun.Config{Socks: listen, RUDomains: sysproxy.RUDomains, ViaVPN: sysproxy.ViaVPN,
+	h = mobiletun.New(mobiletun.Config{Socks: listen, RUFrom: sysproxy.RUDomains, ViaVPN: sysproxy.ViaVPN,
+		DNSFrom: sysproxy.DNS, DirectFrom: sysproxy.DirectDNS,
 		Log: func(s string) { log.Print(s) }})
 	s, err := mobiletun.Start(fd, uint32(mtu), h)
 	if err != nil {

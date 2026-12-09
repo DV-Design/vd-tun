@@ -64,6 +64,21 @@ func TestHelperStartStopAndClientGone(t *testing.T) {
 			t.Fatalf("accepted %v", bad)
 		}
 	}
+	for _, bad := range []request{
+		{Op: "start", Port: 1080, RU: []string{"ru; rm -rf /"}},
+		{Op: "start", Port: 1080, GeoIP: "http://example.com/x.srs"},
+		{Op: "start", Port: 1080, GeoIP: "https://x/\"; touch /tmp/p"},
+		{Op: "start", Port: 1080, DNS: "10.0.0.1:53"},
+	} {
+		if _, err := cl.call(bad); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+	// the profile's settings reach the helper's config
+	sysproxy.SetRUDomains([]string{"ru", "by"})
+	sysproxy.SetGeoIPURL("https://example.com/geoip-ru.srs")
+	sysproxy.SetDNS("203.0.113.5:53")
+	defer func() { sysproxy.SetRUDomains(nil); sysproxy.SetGeoIPURL(""); sysproxy.SetDNS("") }()
 	if err := cl.Start(1080, []string{"203.0.113.10", "198.51.100.20"}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +92,11 @@ func TestHelperStartStopAndClientGone(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "203.0.113.10/32") {
 		t.Fatal("server address not kept out of the tunnel")
+	}
+	for _, want := range []string{`"by"`, "https://example.com/geoip-ru.srs", `"203.0.113.5"`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("profile setting %s missing from the helper's config", want)
+		}
 	}
 	// another client cannot stop someone else's tunnel
 	other := NewClient(sock)

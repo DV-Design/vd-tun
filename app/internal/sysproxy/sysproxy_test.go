@@ -80,3 +80,70 @@ func TestSetVPNDomains(t *testing.T) {
 		t.Fatal("an empty profile list must clear it")
 	}
 }
+
+func TestSetDNS(t *testing.T) {
+	defer SetDNS("")
+	if DNS() != "" {
+		t.Fatal("default must be the built-in DoH")
+	}
+	for _, bad := range []string{"1.1.1.1", "10.0.0.1:53", "127.0.0.1:53", "192.168.1.1:53", "example.com:53", "1.2.3.4:0", "[fd00::1]:53"} {
+		if ValidDNS(bad) {
+			t.Fatalf("%q must be refused", bad)
+		}
+	}
+	if !SetDNS(" 198.51.100.20:53 ") || DNS() != "198.51.100.20:53" {
+		t.Fatalf("set: %q", DNS())
+	}
+	if SetDNS("198.51.100.20:53") {
+		t.Fatal("same value must not report a change")
+	}
+	if !SetDNS("10.0.0.1:53") || DNS() != "" {
+		t.Fatal("a bad value falls back to the built-in DoH")
+	}
+}
+
+func TestProfileSettings(t *testing.T) {
+	defer func() {
+		SetRUDomains(nil)
+		SetDirectDNS("")
+		SetGeoIPURL("")
+		SetCheckURL("")
+		SetSpeedURL("")
+	}()
+	if strings.Join(RUDomains(), ",") != strings.Join(DefaultRUDomains, ",") || DirectDNS() != DefaultDirectDNS ||
+		GeoIPURL() != DefaultGeoIPURL || CheckURL() != DefaultCheckURL || SpeedTemplate() != "" {
+		t.Fatal("defaults")
+	}
+	if !SetRUDomains([]string{" RU ", ".su", "bad zone", "ru"}) || strings.Join(RUDomains(), ",") != "ru,su" {
+		t.Fatalf("ru list %v", RUDomains())
+	}
+	if !IsRU("ya.ru") || IsRU("example.com") || !IsRU("x.su") || IsRU("x.moscow") {
+		t.Fatal("IsRU must follow the profile's list")
+	}
+	if !SetRUDomains([]string{"bad zone"}) || len(RUDomains()) != len(DefaultRUDomains) {
+		t.Fatal("an unusable list keeps the built-in one")
+	}
+	if !SetDirectDNS("77.88.8.1:53") || DirectDNS() != "77.88.8.1:53" || !SetDirectDNS("192.168.1.1:53") ||
+		DirectDNS() != DefaultDirectDNS {
+		t.Fatal("direct DNS")
+	}
+	for _, bad := range []string{"http://x.ru/a", "https://", "ftp://x.ru", "https://u:p@x.ru/", "https://x.ru/a b",
+		"https://x.ru/\"onload", strings.Repeat("https://x.ru/", 50)} {
+		if ValidURL(bad) {
+			t.Fatalf("%q must be refused", bad)
+		}
+	}
+	if !SetGeoIPURL("https://203.0.113.10:8443/geoip-ru.srs") || GeoIPURL() != "https://203.0.113.10:8443/geoip-ru.srs" {
+		t.Fatal("geoip")
+	}
+	if !SetCheckURL("https://cp.cloudflare.com/") || CheckURL() != "https://cp.cloudflare.com/" || !SetCheckURL("bad") ||
+		CheckURL() != DefaultCheckURL {
+		t.Fatal("check URL")
+	}
+	if SetSpeedURL("https://speed.example/down") || SpeedTemplate() != "" {
+		t.Fatal("a speed URL without {bytes} must be refused")
+	}
+	if !SetSpeedURL("https://speed.example/down?bytes={bytes}") || SpeedTemplate() != "https://speed.example/down?bytes={bytes}" {
+		t.Fatal("speed template")
+	}
+}

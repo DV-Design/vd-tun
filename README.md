@@ -16,6 +16,9 @@ Desktop (macOS, Windows) and Android.
   direct paths off entirely.
 - **Sites through the tunnel.** Russian traffic goes direct, except for chosen sites that must go through
   the tunnel. Their list comes in the signed profile (`vpn_domains`), so it changes without a new app version.
+- **Settings from the profile.** The resolver asked through the tunnel (`dns`), the Russian zones and the
+  resolver for Russian names, the GeoIP rule set and the check URLs come in the signed profile too; without them
+  the app uses its built-in defaults. A UDP path (Hysteria2 with port hopping) is one more variant in the race.
 - **Android:** a VpnService with a round connect button and traffic (speed and totals for the session).
 - **Desktop:** a tray app with three modes: system proxy, whole computer (TUN), or configured apps only
   (SOCKS5/HTTP on 127.0.0.1:1080).

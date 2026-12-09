@@ -33,6 +33,10 @@ type request struct {
 	Port int      `json:"port,omitempty"`
 	IPs  []string `json:"ips,omitempty"`
 	VPN  []string `json:"vpn,omitempty"` // domains through the tunnel although Russian (the app's list, protocol 2)
+	DNS  string   `json:"dns,omitempty"` // our resolver "ip:port" (0.3.9; older helpers ignore it and keep DoH)
+	// 0.3.9, from the profile; absent (older apps) = the helper's built-in defaults
+	RU    []string `json:"ru,omitempty"`    // Russian suffixes that go direct
+	GeoIP string   `json:"geoip,omitempty"` // GeoIP-RU rule set URL
 }
 
 type reply struct {
@@ -165,8 +169,26 @@ func (s *Server) start(c net.Conn, r request) error {
 			return fmt.Errorf("bad domain %q", d)
 		}
 	}
+	if r.DNS != "" && !sysproxy.ValidDNS(r.DNS) {
+		return fmt.Errorf("bad DNS server %q", r.DNS)
+	}
+	ru := sysproxy.DefaultRUDomains
+	if len(r.RU) > 0 {
+		if len(r.RU) > sysproxy.MaxRUDomains {
+			return errors.New("too many Russian zones")
+		}
+		for _, d := range r.RU {
+			if !sysproxy.ValidDomain(d) {
+				return fmt.Errorf("bad zone %q", d)
+			}
+		}
+		ru = r.RU
+	}
+	if r.GeoIP != "" && !sysproxy.ValidURL(r.GeoIP) {
+		return fmt.Errorf("bad GeoIP URL %q", r.GeoIP)
+	}
 	cfg, err := tun.Config(tun.Options{Mixed: fmt.Sprintf("127.0.0.1:%d", r.Port), ServerIPs: ips,
-		RUDomains: sysproxy.RUDomains, VPNDomains: r.VPN, RuleSetDir: s.Dir})
+		RUDomains: ru, VPNDomains: r.VPN, DNS: r.DNS, GeoIPURL: r.GeoIP, RuleSetDir: s.Dir})
 	if err != nil {
 		return err
 	}
@@ -284,7 +306,8 @@ func (cl *Client) Version() (string, error) {
 
 // Start sends the computer's traffic to the local proxy at port, keeping ips out of the tunnel.
 func (cl *Client) Start(port int, ips []string) error {
-	_, err := cl.call(request{Op: "start", Port: port, IPs: ips, VPN: sysproxy.VPNDomains()})
+	_, err := cl.call(request{Op: "start", Port: port, IPs: ips, VPN: sysproxy.VPNDomains(), DNS: sysproxy.DNS(),
+		RU: sysproxy.RUDomains(), GeoIP: sysproxy.GeoIPURL()})
 	return err
 }
 

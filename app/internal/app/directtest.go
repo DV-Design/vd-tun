@@ -221,7 +221,7 @@ func verdict(r *DirectReport, froze int) string {
 
 // measurePath downloads DirectTestURL (1 MB) through the variant's local SOCKS port.
 func measurePath(ctx context.Context, id string, port int) PathResult {
-	return measure(ctx, id, port, DirectTestURL, directTestSize)
+	return measure(ctx, id, port, speedURL(DirectTestURL, directTestSize), directTestSize)
 }
 
 // measure downloads size bytes from u through the variant's local SOCKS port, telling a freeze (data stops

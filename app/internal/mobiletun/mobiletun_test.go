@@ -121,6 +121,23 @@ func TestDNS(t *testing.T) {
 	if h.names[netip.AddrFrom4([4]byte{93, 184, 215, 14})] != "example.com" {
 		t.Fatal("name not remembered for the exit")
 	}
+	// the profile's resolver, read on every query; "" keeps the built-in one
+	srv := ""
+	h.cfg.DNSFrom = func() string { return srv }
+	if h.Resolve(query("example.net.", dnsmessage.TypeA)); targets.Load() != "1.1.1.1:53" {
+		t.Fatalf("empty DNSFrom: via %v", targets.Load())
+	}
+	srv = "203.0.113.5:53"
+	if a := h.Resolve(query("example.org.", dnsmessage.TypeA)); a == nil || targets.Load() != "203.0.113.5:53" {
+		t.Fatalf("profile DNS: %v via %v", a, targets.Load())
+	}
+	h.cfg.DNSFrom = nil
+	// the profile's Russian zones and direct resolver
+	h.cfg.RUFrom = func() []string { return []string{"by"} }
+	if h.isRU("ya.ru") || !h.isRU("tut.by") {
+		t.Fatal("RUFrom not used")
+	}
+	h.cfg.RUFrom = nil
 	// Russian name: directly; its address is then reached directly
 	if a := h.Resolve(query("ya.ru.", dnsmessage.TypeA)); a == nil || direct.Load() != 1 {
 		t.Fatal("Russian name not asked directly")

@@ -2,6 +2,7 @@ package tun
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -41,6 +42,25 @@ func TestConfig(t *testing.T) {
 	rules := c["route"].(map[string]interface{})["rules"].([]map[string]interface{})
 	if rules[1]["action"] != "hijack-dns" || rules[len(rules)-1]["action"] != "reject" {
 		t.Fatalf("rule order: %v", rules)
+	}
+	// remote DNS: DoH 1.1.1.1 by default, our resolver over TCP through the tunnel when the profile names one
+	server := func(c map[string]interface{}) map[string]interface{} {
+		return c["dns"].(map[string]interface{})["servers"].([]map[string]interface{})[0]
+	}
+	if s := server(c); s["type"] != "https" || s["server"] != "1.1.1.1" || s["detour"] != "proxy" {
+		t.Fatalf("default remote DNS %v", s)
+	}
+	if !strings.Contains(fmt.Sprint(c["route"]), GeoIPRU) {
+		t.Fatal("default GeoIP rule set")
+	}
+	c, _ = Config(Options{Mixed: "127.0.0.1:1080", RUDomains: []string{"ru"}, DNS: "203.0.113.5:53",
+		GeoIPURL: "https://example.com/g.srs"})
+	if !strings.Contains(fmt.Sprint(c["route"]), "https://example.com/g.srs") {
+		t.Fatal("profile GeoIP rule set")
+	}
+	if s := server(c); s["type"] != "tcp" || s["server"] != "203.0.113.5" || s["server_port"] != uint16(53) ||
+		s["detour"] != "proxy" || s["tag"] != "remote" {
+		t.Fatalf("own remote DNS %v", s)
 	}
 	// VPN domains: before the Russian rules, TCP to the proxy, their UDP refused; DNS through the tunnel
 	c, _ = Config(Options{Mixed: "127.0.0.1:1080", RUDomains: []string{"ru"}, VPNDomains: []string{"example-spb.ru"}})

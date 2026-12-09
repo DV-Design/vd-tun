@@ -59,6 +59,14 @@ type Payload struct {
 	Variants []Variant              `json:"variants"`
 	// Sites that go through the tunnel although Russian; absent = the app's built-in list.
 	VPNDomains []string `json:"vpn_domains,omitempty"`
+	// Our resolver, asked through the tunnel over TCP, "ip:port"; absent = DoH 1.1.1.1 through the tunnel.
+	DNS string `json:"dns,omitempty"`
+	// More settings that used to be built in (0.3.9); absent = the app's default (sysproxy.Default*).
+	RUDomains []string `json:"ru_domains,omitempty"` // suffixes that go direct
+	DirectDNS string   `json:"direct_dns,omitempty"` // "ip:port" asked directly for Russian names (Android)
+	GeoIPURL  string   `json:"geoip_url,omitempty"`  // GeoIP-RU rule set for whole-computer mode (https)
+	CheckURL  string   `json:"check_url,omitempty"`  // path check, must answer 204 (https)
+	SpeedURL  string   `json:"speed_url,omitempty"`  // direct-path speed check, "{bytes}" = size (https)
 	// Remote management (all inside the signature): "" / "active", "suspended" (no paths, show the notice,
 	// keep asking for a new profile) or "revoked" (forget the profile). Notice: message per language.
 	Status string            `json:"status,omitempty"`

@@ -218,12 +218,14 @@ func (a *App) checkDirect(nid, why string) {
 	n := 0
 	for _, v := range direct {
 		n++
-		go func(v selector.Variant) { ch <- out{false, measure(ctx, v.ID, v.Port, GuardURL, guardSize)} }(v)
+		go func(v selector.Variant) {
+			ch <- out{false, measure(ctx, v.ID, v.Port, speedURL(GuardURL, guardSize), guardSize)}
+		}(v)
 	}
 	if ru := a.Sel.Wave(nid, 1, exclude); len(ru) > 0 {
 		if v := a.Sel.Variant(ru[0]); v != nil {
 			n++
-			go func() { ch <- out{true, measure(ctx, v.ID, v.Port, GuardURL, guardSize)} }()
+			go func() { ch <- out{true, measure(ctx, v.ID, v.Port, speedURL(GuardURL, guardSize), guardSize)} }()
 		}
 	}
 	directOK, ruOK, froze := false, false, false

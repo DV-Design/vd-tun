@@ -86,6 +86,8 @@ type Options struct {
 	ServerIPs  []string // excluded from TUN
 	RUDomains  []string // suffixes without dot: ru, su, xn--p1ai...
 	VPNDomains []string // always through the tunnel, before the Russian rules (may be empty)
+	DNS        string   // our resolver "ip:port", asked over TCP through the tunnel; "" = DoH 1.1.1.1
+	GeoIPURL   string   // GeoIP-RU rule set; "" = GeoIPRU
 	RuleSetDir string   // where sing-box caches the GeoIP rule set
 }
 
@@ -108,13 +110,22 @@ func Config(o Options) (map[string]interface{}, error) {
 		vpnRules = []M{{"domain_suffix": o.VPNDomains, "network": "tcp", "outbound": "proxy"},
 			{"domain_suffix": o.VPNDomains, "action": "reject"}}
 	}
+	geoip := o.GeoIPURL
+	if geoip == "" {
+		geoip = GeoIPRU
+	}
+	remote := M{"type": "https", "tag": "remote", "server": "1.1.1.1", "detour": "proxy"}
+	if ap, err := netip.ParseAddrPort(o.DNS); err == nil { // our resolver; TCP: the controller carries TCP only
+		remote = M{"type": "tcp", "tag": "remote", "server": ap.Addr().String(), "server_port": ap.Port(),
+			"detour": "proxy"}
+	}
 	excl := append(prefixes(o.ServerIPs), "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
 		"fc00::/7", "fe80::/10")
 	return M{
 		"log": M{"level": "warn"},
 		"dns": M{
 			"servers": []M{
-				{"type": "https", "tag": "remote", "server": "1.1.1.1", "detour": "proxy"},
+				remote,
 				{"type": "local", "tag": "local"},
 			},
 			"rules":    dnsRules,
@@ -141,7 +152,7 @@ func Config(o Options) (map[string]interface{}, error) {
 				M{"network": "udp", "action": "reject"},
 			),
 			"rule_set": []M{{
-				"type": "remote", "tag": "geoip-ru", "format": "binary", "url": GeoIPRU,
+				"type": "remote", "tag": "geoip-ru", "format": "binary", "url": geoip,
 				"download_detour": "proxy", "update_interval": "72h",
 			}},
 			"final":                   "proxy",

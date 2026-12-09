@@ -3,4 +3,4 @@
 package version
 
 // Version is a var so that a test build can claim an older one (-ldflags -X).
-var Version = "0.3.8"
+var Version = "0.3.9"

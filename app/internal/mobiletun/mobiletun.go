@@ -36,6 +36,9 @@ type Config struct {
 	RUDomains  []string               // suffixes without dot: ru, su, xn--p1ai...
 	ViaVPN     func(name string) bool // through the tunnel although under RUDomains (nil: none)
 	RemoteDNS  string                 // asked through the tunnel over TCP, e.g. 1.1.1.1:53
+	DNSFrom    func() string          // if set and not "": our resolver from the profile, read on every query
+	RUFrom     func() []string        // if set: the Russian suffixes in force (profile), instead of RUDomains
+	DirectFrom func() string          // if set and not "": the direct resolver in force (profile), instead of DirectDNS
 	DirectDNS  string                 // asked directly over UDP for Russian names, e.g. 77.88.8.8:53
 	DialDirect func(ctx context.Context, network, addr string) (net.Conn, error)
 	Log        func(string)
@@ -125,7 +128,11 @@ func (h *Handler) isRU(name string) bool {
 		}
 		return false
 	}
-	return under(h.cfg.RUDomains) && (h.cfg.ViaVPN == nil || !h.cfg.ViaVPN(name))
+	ru := h.cfg.RUDomains
+	if h.cfg.RUFrom != nil {
+		ru = h.cfg.RUFrom()
+	}
+	return under(ru) && (h.cfg.ViaVPN == nil || !h.cfg.ViaVPN(name))
 }
 
 // tunNet: the VpnService interface subnet (172.19.0.1/30, resolver 172.19.0.2).
@@ -322,7 +329,13 @@ func (h *Handler) Resolve(q []byte) []byte {
 	var ans []byte
 	if ru {
 		h.count(&h.Stats.DNSDirect)
-		ans, err = h.udpQuery(ctx, h.cfg.DirectDNS, q)
+		direct := h.cfg.DirectDNS
+		if h.cfg.DirectFrom != nil {
+			if s := h.cfg.DirectFrom(); s != "" {
+				direct = s
+			}
+		}
+		ans, err = h.udpQuery(ctx, direct, q)
 	} else {
 		h.count(&h.Stats.DNS)
 		ans, err = h.tcpQuery(ctx, q)
@@ -387,7 +400,13 @@ func (h *Handler) udpQuery(ctx context.Context, server string, q []byte) ([]byte
 }
 
 func (h *Handler) tcpQuery(ctx context.Context, q []byte) ([]byte, error) {
-	host, ps, _ := net.SplitHostPort(h.cfg.RemoteDNS)
+	server := h.cfg.RemoteDNS
+	if h.cfg.DNSFrom != nil {
+		if s := h.cfg.DNSFrom(); s != "" {
+			server = s
+		}
+	}
+	host, ps, _ := net.SplitHostPort(server)
 	port, _ := strconv.Atoi(ps)
 	c, err := socksConnect(ctx, h.cfg.Socks, host, uint16(port))
 	if err != nil {
