@@ -32,6 +32,7 @@ type request struct {
 	Op   string   `json:"op"`
 	Port int      `json:"port,omitempty"`
 	IPs  []string `json:"ips,omitempty"`
+	VPN  []string `json:"vpn,omitempty"` // domains through the tunnel although Russian (the app's list, protocol 2)
 }
 
 type reply struct {
@@ -156,8 +157,16 @@ func (s *Server) start(c net.Conn, r request) error {
 		}
 		ips = append(ips, a.String())
 	}
+	if len(r.VPN) > 64 {
+		return errors.New("too many domains")
+	}
+	for _, d := range r.VPN {
+		if !sysproxy.ValidDomain(d) {
+			return fmt.Errorf("bad domain %q", d)
+		}
+	}
 	cfg, err := tun.Config(tun.Options{Mixed: fmt.Sprintf("127.0.0.1:%d", r.Port), ServerIPs: ips,
-		RUDomains: sysproxy.RUDomains, RuleSetDir: s.Dir})
+		RUDomains: sysproxy.RUDomains, VPNDomains: r.VPN, RuleSetDir: s.Dir})
 	if err != nil {
 		return err
 	}
@@ -275,7 +284,7 @@ func (cl *Client) Version() (string, error) {
 
 // Start sends the computer's traffic to the local proxy at port, keeping ips out of the tunnel.
 func (cl *Client) Start(port int, ips []string) error {
-	_, err := cl.call(request{Op: "start", Port: port, IPs: ips})
+	_, err := cl.call(request{Op: "start", Port: port, IPs: ips, VPN: sysproxy.VPNDomains()})
 	return err
 }
 

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -109,7 +110,7 @@ func fakeUDPDNS(t *testing.T, ip [4]byte, hits *atomic.Int32) string {
 func TestDNS(t *testing.T) {
 	var targets atomic.Value
 	var direct atomic.Int32
-	h := New(Config{Socks: fakeSocks(t, [4]byte{93, 184, 215, 14}, &targets), RUDomains: []string{"ru", "xn--p1ai"},
+	h := New(Config{Socks: fakeSocks(t, [4]byte{93, 184, 215, 14}, &targets), RUDomains: []string{"ru", "xn--p1ai"}, ViaVPN: func(n string) bool { return strings.HasSuffix(n, "example-spb.ru") },
 		DirectDNS: fakeUDPDNS(t, [4]byte{77, 88, 55, 88}, &direct)})
 
 	// foreign name: over TCP through the tunnel; the ip is remembered with its name
@@ -127,7 +128,8 @@ func TestDNS(t *testing.T) {
 	if !h.direct[netip.AddrFrom4([4]byte{77, 88, 55, 88})] {
 		t.Fatal("Russian address not marked direct")
 	}
-	if !h.isRU("пример.xn--p1ai.") || h.isRU("ru.example.com") || h.isRU("notru") {
+	if !h.isRU("пример.xn--p1ai.") || h.isRU("ru.example.com") || h.isRU("notru") ||
+		h.isRU("www.example-spb.ru.") || !h.isRU("other-spb.ru") {
 		t.Fatal("isRU")
 	}
 	// IPv6 and HTTPS records: empty answers, nothing asked

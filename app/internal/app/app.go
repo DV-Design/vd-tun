@@ -74,6 +74,7 @@ type App struct {
 	lang        atomic.Value // "en" / "ru": the status page follows the app's language
 	modeMu      sync.Mutex
 	mode        string
+	proxyMode   atomic.Bool // system proxy mode: the local proxy sends Russian sites direct
 	lastRefresh atomic.Int64
 	started     time.Time
 	ln, stLn    net.Listener
@@ -100,6 +101,7 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.payload = p
+	sysproxy.SetVPNDomains(p.VPNDomains)
 	a.src, _ = profile.Load(dir)
 	if p.Expired() || !p.Active() {
 		a.lastRefresh.Store(0) // ask for a fresh one at the first save tick
@@ -119,7 +121,8 @@ func New(cfg Config) (*App, error) {
 	a.nid.Store(nid)
 	a.label.Store(label)
 	a.Sel.Touch(nid, label)
-	a.Front = &front.Front{Sel: a.Sel, NetID: a.NetID, Log: func(s string) { Logf("%s", s) }, Emit: a.onFrontEvent}
+	a.Front = &front.Front{Sel: a.Sel, NetID: a.NetID, Log: func(s string) { Logf("%s", s) }, Emit: a.onFrontEvent,
+		Direct: func(host string) bool { return a.proxyMode.Load() && sysproxy.IsRU(host) }}
 	return a, nil
 }
 
@@ -361,6 +364,7 @@ func (a *App) SetMode(m string) error {
 		}
 	}
 	a.mode = ModeOff
+	a.proxyMode.Store(false)
 	switch m {
 	case ModeProxy:
 		if err := sysproxy.Set(a.proxySaved(), a.cfg.Listen); err != nil {
@@ -383,7 +387,7 @@ func (a *App) SetMode(m string) error {
 			break
 		}
 		cfg, err := tun.Config(tun.Options{Mixed: a.cfg.Listen, ServerIPs: ips, RUDomains: sysproxy.RUDomains,
-			RuleSetDir: a.dir})
+			VPNDomains: sysproxy.VPNDomains(), RuleSetDir: a.dir})
 		if err != nil {
 			return err
 		}
@@ -400,6 +404,7 @@ func (a *App) SetMode(m string) error {
 		return fmt.Errorf("unknown mode %q", m)
 	}
 	a.mode = m
+	a.proxyMode.Store(m == ModeProxy)
 	Logf("mode: %s", m)
 	a.tel.emit(front.Event{"ev": "mode", "mode": m})
 	return nil
@@ -618,6 +623,18 @@ func (a *App) apply(pl *bundle.Payload, raw []byte) error {
 	a.mu.Lock()
 	a.payload, a.variants = pl, vs
 	a.mu.Unlock()
+	if sysproxy.SetVPNDomains(pl.VPNDomains) {
+		Logf("sites through the VPN: %d", len(sysproxy.VPNDomains()))
+		if a.Mode() == ModeTUN { // the TUN rules carry the list: start it again with the new one
+			go func() {
+				if err := a.SetMode(ModeOff); err == nil {
+					if err := a.SetMode(ModeTUN); err != nil {
+						Logf("TUN restart: %v", err)
+					}
+				}
+			}()
+		}
+	}
 	return nil
 }
 

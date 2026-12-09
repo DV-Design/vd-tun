@@ -14,6 +14,8 @@ Desktop (macOS, Windows) and Android.
 - **Direct paths, automatically.** In each network the app checks whether the direct path to the exit works
   and uses it where it does; where it freezes or breaks, traffic goes through the entry server. A switch turns
   direct paths off entirely.
+- **Sites through the tunnel.** Russian traffic goes direct, except for chosen sites that must go through
+  the tunnel. Their list comes in the signed profile (`vpn_domains`), so it changes without a new app version.
 - **Android:** a VpnService with a round connect button and traffic (speed and totals for the session).
 - **Desktop:** a tray app with three modes: system proxy, whole computer (TUN), or configured apps only
   (SOCKS5/HTTP on 127.0.0.1:1080).

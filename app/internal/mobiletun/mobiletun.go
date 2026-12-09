@@ -32,10 +32,11 @@ import (
 )
 
 type Config struct {
-	Socks      string   // our proxy, 127.0.0.1:port
-	RUDomains  []string // suffixes without dot: ru, su, xn--p1ai...
-	RemoteDNS  string   // asked through the tunnel over TCP, e.g. 1.1.1.1:53
-	DirectDNS  string   // asked directly over UDP for Russian names, e.g. 77.88.8.8:53
+	Socks      string                 // our proxy, 127.0.0.1:port
+	RUDomains  []string               // suffixes without dot: ru, su, xn--p1ai...
+	ViaVPN     func(name string) bool // through the tunnel although under RUDomains (nil: none)
+	RemoteDNS  string                 // asked through the tunnel over TCP, e.g. 1.1.1.1:53
+	DirectDNS  string                 // asked directly over UDP for Russian names, e.g. 77.88.8.8:53
 	DialDirect func(ctx context.Context, network, addr string) (net.Conn, error)
 	Log        func(string)
 	Debug      bool // log the first connections and names in detail (never on by default: names are private)
@@ -116,12 +117,15 @@ func (h *Handler) count(f *int64) {
 
 func (h *Handler) isRU(name string) bool {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
-	for _, d := range h.cfg.RUDomains {
-		if name == d || strings.HasSuffix(name, "."+d) {
-			return true
+	under := func(list []string) bool {
+		for _, d := range list {
+			if name == d || strings.HasSuffix(name, "."+d) {
+				return true
+			}
 		}
+		return false
 	}
-	return false
+	return under(h.cfg.RUDomains) && (h.cfg.ViaVPN == nil || !h.cfg.ViaVPN(name))
 }
 
 // tunNet: the VpnService interface subnet (172.19.0.1/30, resolver 172.19.0.2).

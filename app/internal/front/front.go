@@ -30,10 +30,13 @@ import (
 type Event map[string]interface{}
 
 type Front struct {
-	Sel     *selector.Selector
-	NetID   func() string
-	Log     func(string)
-	Emit    func(Event)
+	Sel   *selector.Selector
+	NetID func() string
+	Log   func(string)
+	Emit  func(Event)
+	// Direct, when set and true for the target host, sends the connection straight out, not through a path
+	// (system proxy mode: Russian sites; the OS bypass list cannot hold "*.ru except ...").
+	Direct  func(host string) bool
 	Active  atomic.Int64
 	Total   atomic.Int64
 	Failed  atomic.Int64
@@ -53,6 +56,30 @@ func (f *Front) Serve(ln net.Listener) error {
 		}
 		go f.handle(c)
 	}
+}
+
+var dialDirect = func(addr string) (net.Conn, error) { return net.DialTimeout("tcp", addr, 10*time.Second) }
+
+// direct: a plain TCP connection to the target from this computer, bytes copied both ways.
+func (f *Front) direct(c net.Conn, br *bufio.Reader, t *target, early []byte) {
+	up, err := dialDirect(net.JoinHostPort(t.host, strconv.Itoa(t.port)))
+	if err != nil {
+		f.Failed.Add(1)
+		return
+	}
+	defer up.Close()
+	if len(early) > 0 {
+		if _, err := up.Write(early); err != nil {
+			return
+		}
+	}
+	go func() {
+		io.Copy(up, br)
+		if tc, ok := up.(*net.TCPConn); ok {
+			tc.CloseWrite()
+		}
+	}()
+	io.Copy(c, up)
 }
 
 // ---- local protocol: SOCKS5 or HTTP CONNECT, detected by the first byte
@@ -97,6 +124,10 @@ func (f *Front) handle(c net.Conn) {
 		return
 	}
 	c.SetDeadline(time.Time{})
+	if f.Direct != nil && f.Direct(t.host) {
+		f.direct(c, br, t, early)
+		return
+	}
 	// First flight: whatever the app sends right after the tunnel opens (TLS ClientHello).
 	first := early
 	if len(first) == 0 {

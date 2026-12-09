@@ -517,3 +517,47 @@ func TestFreezeResetAndBurst(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectHostsSkipThePaths(t *testing.T) {
+	ok := startCore(t, "ok", 0)
+	h := newHarness(t, map[string]*fakeCore{"ok": ok}, nil)
+	h.f.Direct = func(host string) bool { return strings.HasSuffix(host, ".ru") }
+	echo, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echo.Close()
+	go func() {
+		for {
+			c, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go func() { io.Copy(c, c); c.Close() }()
+		}
+	}()
+	var dialed []string
+	old := dialDirect
+	dialDirect = func(addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return net.Dial("tcp", echo.Addr().String())
+	}
+	defer func() { dialDirect = old }()
+
+	c := h.socks(t, "ya.ru", 443, []byte("hello"))
+	buf := make([]byte, 5)
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "hello" {
+		t.Fatalf("direct echo %q %v", buf, err)
+	}
+	c.Close()
+	if len(dialed) != 1 || dialed[0] != "ya.ru:443" || len(ok.targets) != 0 {
+		t.Fatalf("dialed %v, path targets %v", dialed, ok.targets)
+	}
+	// anything else still goes through a path
+	c = h.socks(t, "example.org", 443, clientHello)
+	defer c.Close()
+	if n, _ := readAll(c, 5*time.Second); n != full || len(dialed) != 1 {
+		t.Fatalf("%d bytes, dialed %v", n, dialed)
+	}
+}

@@ -42,6 +42,28 @@ func TestConfig(t *testing.T) {
 	if rules[1]["action"] != "hijack-dns" || rules[len(rules)-1]["action"] != "reject" {
 		t.Fatalf("rule order: %v", rules)
 	}
+	// VPN domains: before the Russian rules, TCP to the proxy, their UDP refused; DNS through the tunnel
+	c, _ = Config(Options{Mixed: "127.0.0.1:1080", RUDomains: []string{"ru"}, VPNDomains: []string{"example-spb.ru"}})
+	rules = c["route"].(map[string]interface{})["rules"].([]map[string]interface{})
+	vpn, ru := -1, -1
+	for i, r := range rules {
+		if d, _ := r["domain_suffix"].([]string); len(d) > 0 && d[0] == "example-spb.ru" && vpn < 0 {
+			vpn = i
+			if r["outbound"] != "proxy" || r["network"] != "tcp" || rules[i+1]["action"] != "reject" {
+				t.Fatalf("vpn rules %v %v", r, rules[i+1])
+			}
+		}
+		if d, _ := r["domain_suffix"].([]string); len(d) > 0 && d[0] == "ru" {
+			ru = i
+		}
+	}
+	if vpn < 0 || vpn > ru {
+		t.Fatalf("vpn rule at %d, ru at %d", vpn, ru)
+	}
+	dr := c["dns"].(map[string]interface{})["rules"].([]map[string]interface{})
+	if dr[0]["server"] != "remote" {
+		t.Fatalf("dns rules %v", dr)
+	}
 	if _, err := Config(Options{Mixed: "bad"}); err == nil {
 		t.Error("bad listen address accepted")
 	}

@@ -26,9 +26,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	sysproxy.SetVPNDomains(p.VPNDomains)
 	ips := tun.ServerIPs(p.Variants)
 	fmt.Fprintln(os.Stderr, "excluded server IPs:", len(ips))
-	c, err := tun.Config(tun.Options{Mixed: "127.0.0.1:1080", ServerIPs: ips, RUDomains: sysproxy.RUDomains, RuleSetDir: "/tmp"})
+	c, err := tun.Config(tun.Options{Mixed: "127.0.0.1:1080", ServerIPs: ips, RUDomains: sysproxy.RUDomains, VPNDomains: sysproxy.VPNDomains(), RuleSetDir: "/tmp"})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

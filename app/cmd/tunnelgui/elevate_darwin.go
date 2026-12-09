@@ -29,7 +29,7 @@ const canElevate = true
 const elevatedFlag = "--restarted-as-admin" // not used on macOS
 
 // helperProto: what the app and the helper say to each other; bump it when that changes.
-const helperProto = "1:"
+const helperProto = "2:" // 2: start carries the VPN domain list
 
 const (
 	helperLabel = "app.vdtun.helper"

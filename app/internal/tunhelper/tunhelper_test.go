@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tunnelapp/internal/sysproxy"
 )
 
 // fakeSingBox: "check" passes, "run" writes its pid and waits; the config it got is kept for the test.
@@ -109,5 +111,14 @@ func TestHelperReportsFailedStart(t *testing.T) {
 	go s.Serve(ln)
 	if err := NewClient(sock).Start(1080, nil); err == nil {
 		t.Fatal("a sing-box that died at once reported as started")
+	}
+}
+
+func TestHostname(t *testing.T) {
+	for d, want := range map[string]bool{"example-spb.ru": true, "a.b": true, "": false, ".ru": false, "a..ru": false,
+		"A.ru": false, "a.ru.": false, `a"b.ru`: false, "a b.ru": false} {
+		if sysproxy.ValidDomain(d) != want {
+			t.Errorf("hostname(%q) = %v", d, !want)
+		}
 	}
 }

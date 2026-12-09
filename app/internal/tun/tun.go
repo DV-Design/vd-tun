@@ -85,6 +85,7 @@ type Options struct {
 	Mixed      string   // our mixed listener, host:port
 	ServerIPs  []string // excluded from TUN
 	RUDomains  []string // suffixes without dot: ru, su, xn--p1ai...
+	VPNDomains []string // always through the tunnel, before the Russian rules (may be empty)
 	RuleSetDir string   // where sing-box caches the GeoIP rule set
 }
 
@@ -99,6 +100,14 @@ func Config(o Options) (map[string]interface{}, error) {
 		h = "127.0.0.1"
 	}
 	type M = map[string]interface{}
+	dnsRules := []M{{"domain_suffix": o.RUDomains, "server": "local"}}
+	var vpnRules []M
+	if len(o.VPNDomains) > 0 {
+		dnsRules = append([]M{{"domain_suffix": o.VPNDomains, "server": "remote"}}, dnsRules...)
+		// TCP to the proxy; their UDP (QUIC) is refused like all UDP, so browsers fall back to TCP
+		vpnRules = []M{{"domain_suffix": o.VPNDomains, "network": "tcp", "outbound": "proxy"},
+			{"domain_suffix": o.VPNDomains, "action": "reject"}}
+	}
 	excl := append(prefixes(o.ServerIPs), "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
 		"fc00::/7", "fe80::/10")
 	return M{
@@ -108,7 +117,7 @@ func Config(o Options) (map[string]interface{}, error) {
 				{"type": "https", "tag": "remote", "server": "1.1.1.1", "detour": "proxy"},
 				{"type": "local", "tag": "local"},
 			},
-			"rules":    []M{{"domain_suffix": o.RUDomains, "server": "local"}},
+			"rules":    dnsRules,
 			"final":    "remote",
 			"strategy": "ipv4_only",
 		},
@@ -123,14 +132,14 @@ func Config(o Options) (map[string]interface{}, error) {
 			{"type": "direct", "tag": "direct"},
 		},
 		"route": M{
-			"rules": []M{
+			"rules": append(append([]M{
 				{"action": "sniff"},
 				{"protocol": "dns", "action": "hijack-dns"},
 				{"ip_is_private": true, "outbound": "direct"},
-				{"domain_suffix": o.RUDomains, "outbound": "direct"},
-				{"rule_set": []string{"geoip-ru"}, "outbound": "direct"},
-				{"network": "udp", "action": "reject"},
-			},
+			}, vpnRules...), M{"domain_suffix": o.RUDomains, "outbound": "direct"},
+				M{"rule_set": []string{"geoip-ru"}, "outbound": "direct"},
+				M{"network": "udp", "action": "reject"},
+			),
 			"rule_set": []M{{
 				"type": "remote", "tag": "geoip-ru", "format": "binary", "url": GeoIPRU,
 				"download_detour": "proxy", "update_interval": "72h",

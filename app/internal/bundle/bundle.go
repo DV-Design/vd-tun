@@ -57,6 +57,8 @@ type Payload struct {
 	Policy   map[string]interface{} `json:"policy"`
 	Sources  []string               `json:"sources"`
 	Variants []Variant              `json:"variants"`
+	// Sites that go through the tunnel although Russian; absent = the app's built-in list.
+	VPNDomains []string `json:"vpn_domains,omitempty"`
 	// Remote management (all inside the signature): "" / "active", "suspended" (no paths, show the notice,
 	// keep asking for a new profile) or "revoked" (forget the profile). Notice: message per language.
 	Status string            `json:"status,omitempty"`
