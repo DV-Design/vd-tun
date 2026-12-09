@@ -1,0 +1,46 @@
+plugins { id "com.android.application" }
+
+// Release signing: out/android/release.properties (keystore path + passwords), never in git.
+def relProps = new Properties()
+def relFile = rootProject.file("../out/android/release.properties")
+if (relFile.exists()) relFile.withInputStream { relProps.load(it) }
+
+android {
+    namespace "app.vdtun.android"
+    compileSdk 37
+    defaultConfig {
+        applicationId "app.vdtun.android"
+        minSdk 24
+        targetSdk 36
+        versionCode 3
+        versionName "0.3.0"
+        ndk { abiFilters "arm64-v8a" }
+    }
+    signingConfigs {
+        release {
+            if (relFile.exists()) {
+                storeFile rootProject.file(relProps["storeFile"])
+                storePassword relProps["storePassword"]
+                keyAlias relProps["keyAlias"]
+                keyPassword relProps["keyPassword"]
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (relFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+    lint { checkReleaseBuilds false }   // lint runs on demand, not in every release build
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // the cores are executables shipped as lib*.so: they must be unpacked into nativeLibraryDir to run
+    packaging { jniLibs { useLegacyPackaging true } }
+}
+
+dependencies {
+    implementation files("libs/vdtun.aar")
+}

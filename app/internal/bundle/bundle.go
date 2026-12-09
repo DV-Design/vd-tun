@@ -1,0 +1,172 @@
+// Package bundle verifies signed tactics bundles (list of path variants + policy).
+//
+// File: {"format":"tunnelctl/2","payload":"<base64 JSON bytes>","sig":"<base64 Ed25519 over those bytes>"}.
+// The version only grows: a client never goes back to an older bundle (anti-rollback).
+package bundle
+
+import (
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+)
+
+const (
+	Format        = "tunnelctl/2"
+	PayloadFormat = "tunnelctl/1"
+)
+
+type Variant struct {
+	ID      string          `json:"id"`
+	Tags    []string        `json:"tags"`
+	Prior   []float64       `json:"prior"`
+	SingBox json.RawMessage `json:"singbox"`
+	Xray    json.RawMessage `json:"xray"`
+}
+
+func (v *Variant) Has(tag string) bool {
+	for _, t := range v.Tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *Variant) HasCore(core string) bool {
+	var raw json.RawMessage
+	if core == "singbox" {
+		raw = v.SingBox
+	} else {
+		raw = v.Xray
+	}
+	return len(raw) > 0 && string(raw) != "null"
+}
+
+type Payload struct {
+	Format   string                 `json:"format"`
+	Version  int64                  `json:"version"`
+	Issued   int64                  `json:"issued"`
+	Expires  int64                  `json:"expires"`
+	User     string                 `json:"user"`
+	Policy   map[string]interface{} `json:"policy"`
+	Sources  []string               `json:"sources"`
+	Variants []Variant              `json:"variants"`
+	// Remote management (all inside the signature): "" / "active", "suspended" (no paths, show the notice,
+	// keep asking for a new profile) or "revoked" (forget the profile). Notice: message per language.
+	Status string            `json:"status,omitempty"`
+	Notice map[string]string `json:"notice,omitempty"`
+}
+
+const (
+	StatusActive    = "active"
+	StatusSuspended = "suspended"
+	StatusRevoked   = "revoked"
+)
+
+// Active: the profile carries paths to use.
+func (p *Payload) Active() bool { return p.Status == "" || p.Status == StatusActive }
+
+type doc struct {
+	Format  string `json:"format"`
+	Payload string `json:"payload"`
+	Sig     string `json:"sig"`
+}
+
+// LoadPublicKey reads an Ed25519 public key in PEM (openssl pkey -pubout) form.
+func LoadPublicKey(path string) (ed25519.PublicKey, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePublicKey(b)
+}
+
+func ParsePublicKey(pemBytes []byte) (ed25519.PublicKey, error) {
+	blk, _ := pem.Decode(pemBytes)
+	if blk == nil {
+		return nil, errors.New("no PEM block")
+	}
+	k, err := x509.ParsePKIXPublicKey(blk.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	pk, ok := k.(ed25519.PublicKey)
+	if !ok {
+		return nil, errors.New("not an Ed25519 key")
+	}
+	return pk, nil
+}
+
+var ErrExpired = errors.New("bundle: expired")
+
+// Verify checks signature, format and expiry and returns the payload.
+func Verify(raw []byte, pk ed25519.PublicKey) (*Payload, error) {
+	p, err := VerifyAllowExpired(raw, pk)
+	if err != nil {
+		return nil, err
+	}
+	if p.Expired() {
+		return nil, ErrExpired
+	}
+	return p, nil
+}
+
+func (p *Payload) Expired() bool { return p.Expires < time.Now().Unix() }
+
+// VerifyAllowExpired checks signature and format only. For the bundle we already run with: an expired one still
+// beats no connection at all while a fresh one cannot be fetched (anti-rollback still applies).
+func VerifyAllowExpired(raw []byte, pk ed25519.PublicKey) (*Payload, error) {
+	var d doc
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("bundle: %w", err)
+	}
+	if d.Format != Format {
+		return nil, errors.New("bundle: unknown format")
+	}
+	data, err := base64.StdEncoding.DecodeString(d.Payload)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := base64.StdEncoding.DecodeString(d.Sig)
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(pk, data, sig) {
+		return nil, errors.New("bundle: bad signature")
+	}
+	var p Payload
+	if err := json.Unmarshal(data, &p); err != nil {
+		return nil, err
+	}
+	if p.Format != PayloadFormat {
+		return nil, errors.New("bundle: unknown payload format")
+	}
+	switch p.Status {
+	case "", StatusActive:
+		if len(p.Variants) == 0 {
+			return nil, errors.New("bundle: bad variant count")
+		}
+	case StatusSuspended, StatusRevoked:
+		p.Variants = nil // a switched-off profile carries no paths, whatever it says
+	default:
+		return nil, errors.New("bundle: unknown status")
+	}
+	if len(p.Variants) > 1000 {
+		return nil, errors.New("bundle: bad variant count")
+	}
+	return &p, nil
+}
+
+func LoadFile(path string, pk ed25519.PublicKey) (*Payload, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Verify(b, pk)
+}

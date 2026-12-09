@@ -1,0 +1,453 @@
+// Package selector learns, per network, which path variants work and ranks them for racing.
+//
+// Per (network, variant): discounted success/failure counts (Beta posterior that fades toward the prior with a
+// half-life - blocking changes), latency EWMA, failures in a row (cooldown), freezes with the byte count at
+// which the flow stopped. Ranking: Thompson sample x latency factor, in tiers that a race never mixes:
+// healthy / demoted (foreign-direct in a network with the freeze threshold, or froze twice recently) / cooling.
+// Foreign-direct variants are skipped entirely unless the user allowed them.
+package selector
+
+import (
+	"encoding/json"
+	"math"
+	"math/rand/v2"
+	"os"
+	"sort"
+	"sync"
+	"time"
+)
+
+type Variant struct {
+	ID    string
+	Tags  []string
+	Prior [2]float64
+	Port  int
+	Core  string
+}
+
+func (v *Variant) Has(t string) bool {
+	for _, x := range v.Tags {
+		if x == t {
+			return true
+		}
+	}
+	return false
+}
+
+type Arm struct {
+	A, B      float64
+	T         float64 // unix seconds of last decay
+	Lat       float64 // seconds; 0 = unknown
+	FailsRow  int
+	CoolUntil float64
+	Wins      int
+	Losses    int
+	LastOK    float64
+	LastFail  float64
+}
+
+type Freeze struct {
+	T       float64  `json:"t"`
+	V       string   `json:"v"`
+	Bytes   int64    `json:"bytes"`
+	Records int      `json:"records"`
+	Age     float64  `json:"age"`
+	Tags    []string `json:"tags"`
+}
+
+type Net struct {
+	Label   string          `json:"label"`
+	Seen    float64         `json:"seen"`
+	Freezes []Freeze        `json:"freezes"`
+	Arms    map[string]*Arm `json:"arms"`
+}
+
+type Selector struct {
+	mu       sync.Mutex
+	Policy   Policy
+	variants map[string]*Variant
+	order    []string
+	nets     map[string]*Net
+	path     string
+}
+
+func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+
+func New(vs []*Variant, p Policy, statePath string) *Selector {
+	s := &Selector{Policy: p, nets: map[string]*Net{}, path: statePath}
+	s.SetVariants(vs)
+	s.load()
+	return s
+}
+
+func (s *Selector) SetVariants(vs []*Variant) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.variants = map[string]*Variant{}
+	s.order = nil
+	for _, v := range vs {
+		s.variants[v.ID] = v
+		s.order = append(s.order, v.ID)
+	}
+}
+
+func (s *Selector) Variant(id string) *Variant {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.variants[id]
+}
+
+// Variants: all variants in profile order (copies).
+func (s *Selector) Variants() []Variant {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Variant, 0, len(s.order))
+	for _, id := range s.order {
+		out = append(out, *s.variants[id])
+	}
+	return out
+}
+
+// ---- persistence
+
+func (s *Selector) load() {
+	b, err := os.ReadFile(s.path)
+	if err != nil {
+		return
+	}
+	var d struct {
+		Nets map[string]*Net `json:"nets"`
+	}
+	if json.Unmarshal(b, &d) == nil && d.Nets != nil {
+		for _, n := range d.Nets {
+			if n.Arms == nil {
+				n.Arms = map[string]*Arm{}
+			}
+		}
+		s.nets = d.Nets
+	}
+}
+
+func (s *Selector) Save() error {
+	s.mu.Lock()
+	for _, n := range s.nets {
+		if len(n.Freezes) > 200 {
+			n.Freezes = n.Freezes[len(n.Freezes)-200:]
+		}
+	}
+	b, err := json.Marshal(map[string]interface{}{"nets": s.nets})
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+// ---- state (callers hold mu)
+
+func (s *Selector) net(nid string) *Net {
+	n := s.nets[nid]
+	if n == nil {
+		n = &Net{Arms: map[string]*Arm{}}
+		s.nets[nid] = n
+	}
+	n.Seen = now()
+	return n
+}
+
+func (s *Selector) prior(vid string) [2]float64 {
+	if v := s.variants[vid]; v != nil && v.Prior[0] > 0 {
+		return v.Prior
+	}
+	return [2]float64{1, 1}
+}
+
+func (s *Selector) arm(nid, vid string) *Arm {
+	n := s.net(nid)
+	a := n.Arms[vid]
+	pr := s.prior(vid)
+	if a == nil {
+		a = &Arm{A: pr[0], B: pr[1], T: now()}
+		n.Arms[vid] = a
+	}
+	t := now()
+	f := math.Pow(0.5, (t-a.T)/s.Policy.HalfLife.Seconds())
+	a.A = pr[0] + (a.A-pr[0])*f
+	a.B = pr[1] + (a.B-pr[1])*f
+	a.T = t
+	return a
+}
+
+func (s *Selector) Touch(nid, label string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, known := s.nets[nid]
+	n := s.net(nid)
+	if label != "" {
+		n.Label = label
+	}
+	return known
+}
+
+// ---- outcomes
+
+func (s *Selector) Success(nid, vid string, lat time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.arm(nid, vid)
+	a.A++
+	a.Wins++
+	a.FailsRow = 0
+	a.LastOK = now()
+	l := lat.Seconds()
+	if a.Lat == 0 {
+		a.Lat = l
+	} else {
+		a.Lat = 0.7*a.Lat + 0.3*l
+	}
+}
+
+func (s *Selector) failureLocked(nid, vid string, w float64) {
+	a := s.arm(nid, vid)
+	a.B += w
+	a.Losses++
+	a.FailsRow++
+	a.LastFail = now()
+	if a.FailsRow >= 3 {
+		mult := math.Min(8, math.Pow(2, float64(a.FailsRow-3)))
+		a.CoolUntil = now() + s.Policy.Cooldown.Seconds()*mult
+	}
+}
+
+func (s *Selector) Failure(nid, vid string, w float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failureLocked(nid, vid, w)
+}
+
+func (s *Selector) Freeze(nid, vid string, bytes int64, records int, age time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.net(nid)
+	var tags []string
+	if v := s.variants[vid]; v != nil {
+		tags = v.Tags
+	}
+	n.Freezes = append(n.Freezes, Freeze{T: now(), V: vid, Bytes: bytes, Records: records, Age: age.Seconds(), Tags: tags})
+	s.failureLocked(nid, vid, 2)
+}
+
+func (s *Selector) thresholdLocked(nid string) bool {
+	since := now() - s.Policy.FreezeFlagWindow.Seconds()
+	c := 0
+	for _, f := range s.net(nid).Freezes {
+		if f.T >= since {
+			for _, t := range f.Tags {
+				if t == "direct-foreign" {
+					c++
+					break
+				}
+			}
+		}
+	}
+	return c >= s.Policy.FreezeFlagN
+}
+
+func (s *Selector) frozeRecentlyLocked(nid, vid string) bool {
+	since := now() - s.Policy.FreezeFlagWindow.Seconds()
+	c := 0
+	for _, f := range s.net(nid).Freezes {
+		if f.V == vid && f.T >= since {
+			c++
+		}
+	}
+	return c >= 2
+}
+
+// ---- ranking
+
+func (s *Selector) allowed(v *Variant) bool {
+	return v.Port != 0 && (!v.Has("direct-foreign") || s.Policy.AllowDirect)
+}
+
+func (s *Selector) tiersLocked(nid string, exclude map[string]bool) [3][]string {
+	type sc struct {
+		s  float64
+		id string
+	}
+	var t [3][]sc
+	flagged := s.thresholdLocked(nid)
+	tn := now()
+	for _, id := range s.order {
+		v := s.variants[id]
+		if exclude[id] || !s.allowed(v) {
+			continue
+		}
+		a := s.arm(nid, id)
+		x := betaSample(math.Max(a.A, 0.05), math.Max(a.B, 0.05))
+		lat := a.Lat
+		if lat == 0 {
+			lat = 0.6
+		}
+		x *= 1 / (1 + lat/0.5)
+		tier := 0
+		switch {
+		case a.CoolUntil > tn:
+			tier = 2
+		case (flagged && v.Has("direct-foreign")) || s.frozeRecentlyLocked(nid, id):
+			tier = 1
+			x *= s.Policy.FreezePenalty
+		}
+		t[tier] = append(t[tier], sc{x, id})
+	}
+	var out [3][]string
+	for i := range t {
+		sort.Slice(t[i], func(a, b int) bool { return t[i][a].s > t[i][b].s })
+		for _, e := range t[i] {
+			out[i] = append(out[i], e.id)
+		}
+	}
+	return out
+}
+
+// Wave returns racers for the next wave: top-k of the best non-empty tier.
+func (s *Selector) Wave(nid string, k int, exclude map[string]bool) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tiersLocked(nid, exclude) {
+		if len(t) > 0 {
+			if len(t) > k {
+				t = t[:k]
+			}
+			return t
+		}
+	}
+	return nil
+}
+
+func (s *Selector) Exhausted(nid string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tn := now()
+	any := false
+	for _, id := range s.order {
+		if !s.allowed(s.variants[id]) {
+			continue
+		}
+		any = true
+		if s.arm(nid, id).CoolUntil <= tn {
+			return false
+		}
+	}
+	return any
+}
+
+// NeedsProbe lists allowed variants without a success within the probe interval (all if force).
+func (s *Selector) NeedsProbe(nid string, force bool) []*Variant {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*Variant
+	tn := now()
+	for _, id := range s.order {
+		v := s.variants[id]
+		if !s.allowed(v) {
+			continue
+		}
+		if force || tn-s.arm(nid, id).LastOK > s.Policy.ProbeEvery.Seconds() {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+type Row struct {
+	ID      string  `json:"id"`
+	POK     float64 `json:"p_ok"`
+	LatMS   int     `json:"lat_ms"`
+	Wins    int     `json:"wins"`
+	Losses  int     `json:"losses"`
+	Cooling bool    `json:"cooling"`
+	Tier    int     `json:"tier"`
+	Core    string  `json:"core"`
+	Allowed bool    `json:"allowed"`
+	OKAgeS  int     `json:"ok_age_s"` // seconds since the last success, -1 if never
+}
+
+type Snapshot struct {
+	Network   string   `json:"network"`
+	Label     string   `json:"label"`
+	Threshold bool     `json:"threshold_network"`
+	Freezes   []Freeze `json:"freezes"`
+	Variants  []Row    `json:"variants"`
+}
+
+func (s *Selector) Snapshot(nid string) Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.net(nid)
+	tiers := s.tiersLocked(nid, nil)
+	tierOf := map[string]int{}
+	for i, t := range tiers {
+		for _, id := range t {
+			tierOf[id] = i
+		}
+	}
+	var rows []Row
+	for _, id := range s.order {
+		a := s.arm(nid, id)
+		v := s.variants[id]
+		tr, ok := tierOf[id]
+		if !ok {
+			tr = -1
+		}
+		age := -1
+		if a.LastOK > 0 {
+			age = int(now() - a.LastOK)
+		}
+		rows = append(rows, Row{ID: id, POK: math.Round(a.A/(a.A+a.B)*1000) / 1000, LatMS: int(a.Lat * 1000),
+			Wins: a.Wins, Losses: a.Losses, Cooling: a.CoolUntil > now(), Tier: tr, Core: v.Core, Allowed: s.allowed(v),
+			OKAgeS: age})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].POK > rows[j].POK })
+	fr := n.Freezes
+	if len(fr) > 20 {
+		fr = fr[len(fr)-20:]
+	}
+	fr = append([]Freeze{}, fr...) // never null in JSON
+	if rows == nil {
+		rows = []Row{}
+	}
+	return Snapshot{Network: nid, Label: n.Label, Threshold: s.thresholdLocked(nid), Freezes: fr, Variants: rows}
+}
+
+// ---- Beta sampling via two Gamma draws (Marsaglia-Tsang).
+
+func gammaSample(k float64) float64 {
+	if k < 1 {
+		return gammaSample(k+1) * math.Pow(rand.Float64(), 1/k)
+	}
+	d := k - 1.0/3
+	c := 1 / math.Sqrt(9*d)
+	for {
+		x := rand.NormFloat64()
+		v := 1 + c*x
+		if v <= 0 {
+			continue
+		}
+		v = v * v * v
+		u := rand.Float64()
+		if u < 1-0.0331*x*x*x*x || math.Log(u) < 0.5*x*x+d*(1-v+math.Log(v)) {
+			return d * v
+		}
+	}
+}
+
+func betaSample(a, b float64) float64 {
+	x := gammaSample(a)
+	y := gammaSample(b)
+	return x / (x + y)
+}

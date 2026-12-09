@@ -1,0 +1,217 @@
+package selector
+
+import (
+	"math"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func vs() []*Variant {
+	return []*Variant{
+		{ID: "ru-a", Tags: []string{"ru-entry"}, Port: 1},
+		{ID: "ru-b", Tags: []string{"ru-entry"}, Port: 2},
+		{ID: "it-a", Tags: []string{"direct-foreign"}, Port: 3},
+		{ID: "it-b", Tags: []string{"direct-foreign"}, Port: 4},
+		{ID: "noport", Tags: []string{"ru-entry"}, Port: 0},
+	}
+}
+
+func newSel(t *testing.T, allowDirect bool) *Selector {
+	p := DefaultPolicy()
+	p.AllowDirect = allowDirect
+	return New(vs(), p, filepath.Join(t.TempDir(), "state.json"))
+}
+
+func in(list []string, id string) bool {
+	for _, x := range list {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDirectOffByDefault(t *testing.T) {
+	s := newSel(t, false)
+	for i := 0; i < 50; i++ {
+		w := s.Wave("n", 10, nil)
+		if in(w, "it-a") || in(w, "it-b") || in(w, "noport") {
+			t.Fatalf("wave %v has a direct or portless variant", w)
+		}
+	}
+	for _, v := range s.NeedsProbe("n", true) {
+		if v.Has("direct-foreign") {
+			t.Fatal("direct variant probed while not allowed")
+		}
+	}
+	s2 := newSel(t, true)
+	seen := map[string]bool{}
+	for i := 0; i < 50; i++ {
+		for _, id := range s2.Wave("n", 10, nil) {
+			seen[id] = true
+		}
+	}
+	if !seen["it-a"] {
+		t.Fatal("allowed direct variant never offered")
+	}
+}
+
+func TestCooldownAfterThreeFailures(t *testing.T) {
+	s := newSel(t, false)
+	for i := 0; i < 3; i++ {
+		s.Failure("n", "ru-a", 1)
+	}
+	for i := 0; i < 20; i++ {
+		if w := s.Wave("n", 3, nil); in(w, "ru-a") {
+			t.Fatalf("cooling variant raced with healthy ones: %v", w)
+		}
+	}
+	// a success resets the run of failures
+	s.Success("n", "ru-a", 100*time.Millisecond)
+	if s.arm("n", "ru-a").FailsRow != 0 {
+		t.Fatal("success did not reset fails in a row")
+	}
+}
+
+func TestExhaustedAndExclude(t *testing.T) {
+	s := newSel(t, false)
+	if s.Exhausted("n") {
+		t.Fatal("fresh network exhausted")
+	}
+	for i := 0; i < 3; i++ {
+		s.Failure("n", "ru-a", 1)
+		s.Failure("n", "ru-b", 1)
+	}
+	if !s.Exhausted("n") {
+		t.Fatal("all allowed variants cooling but not exhausted")
+	}
+	// the last tier is still offered (better than nothing), but never twice in one connection
+	w := s.Wave("n", 3, map[string]bool{"ru-a": true})
+	if in(w, "ru-a") || !in(w, "ru-b") {
+		t.Fatalf("exclude/last tier: %v", w)
+	}
+}
+
+func TestThresholdNetworkDemotesDirect(t *testing.T) {
+	s := newSel(t, true)
+	s.Freeze("n", "it-a", 16000, 9, 3*time.Second)
+	if s.Snapshot("n").Threshold {
+		t.Fatal("one freeze flagged the network")
+	}
+	s.Freeze("n", "it-b", 16000, 9, 3*time.Second)
+	if !s.Snapshot("n").Threshold {
+		t.Fatal("two direct freezes did not flag the network")
+	}
+	for i := 0; i < 30; i++ {
+		w := s.Wave("n", 3, nil)
+		if in(w, "it-a") || in(w, "it-b") {
+			t.Fatalf("demoted direct variant raced with healthy RU ones: %v", w)
+		}
+	}
+	// another network is not affected
+	if s.Snapshot("other").Threshold {
+		t.Fatal("flag leaked to another network")
+	}
+}
+
+func TestFrozeTwiceDemoted(t *testing.T) {
+	s := newSel(t, false)
+	s.Freeze("n", "ru-a", 1, 1, time.Second)
+	s.Success("n", "ru-a", time.Millisecond) // even if it then works, two freezes demote it
+	s.Freeze("n", "ru-a", 1, 1, time.Second)
+	for i := 0; i < 20; i++ {
+		if w := s.Wave("n", 1, nil); in(w, "ru-a") {
+			t.Fatal("variant that froze twice still in the top tier")
+		}
+	}
+}
+
+func TestLearningPrefersReliable(t *testing.T) {
+	s := newSel(t, false)
+	for i := 0; i < 30; i++ {
+		s.Success("n", "ru-b", 50*time.Millisecond)
+		s.Failure("n", "ru-a", 0.5)
+		s.Success("n", "ru-a", 50*time.Millisecond) // keep ru-a out of cooldown, but 50% bad
+	}
+	first := map[string]int{}
+	for i := 0; i < 200; i++ {
+		first[s.Wave("n", 1, nil)[0]]++
+	}
+	if first["ru-b"] < 150 {
+		t.Fatalf("reliable variant first only %d/200 times", first["ru-b"])
+	}
+}
+
+func TestPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := New(vs(), DefaultPolicy(), path)
+	s.Touch("home", "HomeWiFi")
+	s.Success("home", "ru-a", 80*time.Millisecond)
+	s.Freeze("home", "ru-b", 100, 2, time.Second)
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	s2 := New(vs(), DefaultPolicy(), path)
+	if !s2.Touch("home", "") {
+		t.Fatal("network forgotten after restart")
+	}
+	sn := s2.Snapshot("home")
+	if sn.Label != "HomeWiFi" || len(sn.Freezes) != 1 {
+		t.Fatalf("snapshot after reload: %+v", sn)
+	}
+	if s2.arm("home", "ru-a").Wins != 1 {
+		t.Fatal("wins lost")
+	}
+}
+
+func TestDecayTowardPrior(t *testing.T) {
+	p := DefaultPolicy()
+	p.HalfLife = time.Minute
+	s := New(vs(), p, filepath.Join(t.TempDir(), "s.json"))
+	for i := 0; i < 20; i++ {
+		s.Failure("n", "ru-a", 1)
+	}
+	a := s.arm("n", "ru-a")
+	a.T -= 600 // ten half-lives ago
+	a = s.arm("n", "ru-a")
+	if math.Abs(a.B-1) > 0.1 {
+		t.Fatalf("old failures did not fade: B=%.2f", a.B)
+	}
+}
+
+func TestSnapshotNeverNull(t *testing.T) {
+	sn := newSel(t, false).Snapshot("n")
+	if sn.Freezes == nil || sn.Variants == nil {
+		t.Fatal("nil slices would become JSON null")
+	}
+}
+
+func TestPolicyApplyAndClamp(t *testing.T) {
+	p := DefaultPolicy()
+	p.Apply(map[string]interface{}{"race_k": 2.0, "stall_s": 6.0, "stagger_ms": 100.0, "allow_direct": true})
+	if p.RaceK != 2 || p.Stall != 6*time.Second || p.Stagger != 100*time.Millisecond {
+		t.Fatalf("apply: %+v", p)
+	}
+	if p.AllowDirect {
+		t.Fatal("bundle switched on direct paths")
+	}
+	p.Apply(map[string]interface{}{"race_k": 0.0, "stall_s": 0.0, "max_attempts": 1e9, "freeze_penalty": math.NaN(),
+		"probe_every_s": -5.0})
+	p.Clamp()
+	if p.RaceK != 1 || p.Stall != time.Second || p.MaxAttempts != 32 || p.FreezePenalty != 0.25 ||
+		p.ProbeEvery != 15*time.Second {
+		t.Fatalf("clamp: %+v", p)
+	}
+}
+
+func TestBetaSampleRange(t *testing.T) {
+	for _, ab := range [][2]float64{{0.05, 0.05}, {1, 1}, {50, 2}, {2, 50}} {
+		for i := 0; i < 200; i++ {
+			x := betaSample(ab[0], ab[1])
+			if !(x >= 0 && x <= 1) {
+				t.Fatalf("beta(%v) = %v", ab, x)
+			}
+		}
+	}
+}

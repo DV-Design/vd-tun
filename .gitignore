@@ -1,0 +1,13 @@
+out/
+.gradle/
+build/
+local.properties
+android/app/libs/*.aar
+android/app/libs/*.jar
+android/app/src/main/jniLibs/
+app/cmd/tunnelgui/embedded/*
+!app/cmd/tunnelgui/embedded/README
+*.jks
+*.keystore
+release.properties
+.DS_Store

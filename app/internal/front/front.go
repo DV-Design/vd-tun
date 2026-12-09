@@ -1,0 +1,607 @@
+// Package front is the local proxy (SOCKS5 and HTTP CONNECT on one port) that decides, per connection,
+// which path carries it.
+//
+//  1. Race: the app's first flight (TLS ClientHello, or nothing for server-first protocols) is sent over the
+//     top-k variants of the best tier, staggered; the first variant that gets a reply byte wins, the others are
+//     closed. The app's TLS is end to end, so it cannot tell which path won. Non-idempotent plaintext is not raced.
+//  2. Watchdog: the downstream is parsed into TLS records. Silence for Stall inside an unfinished record cannot be a
+//     normal pause (servers send whole records) - the path froze. The flow is closed at once so the app reconnects
+//     (new connection = new race), and the freeze is recorded with the byte count it stopped at.
+package front
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"tunnelapp/internal/selector"
+)
+
+type Event map[string]interface{}
+
+type Front struct {
+	Sel     *selector.Selector
+	NetID   func() string
+	Log     func(string)
+	Emit    func(Event)
+	Active  atomic.Int64
+	Total   atomic.Int64
+	Failed  atomic.Int64
+	Freezes atomic.Int64
+}
+
+func (f *Front) Serve(ln net.Listener) error {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			continue
+		}
+		go f.handle(c)
+	}
+}
+
+// ---- local protocol: SOCKS5 or HTTP CONNECT, detected by the first byte
+
+type target struct {
+	req  []byte // SOCKS5 ATYP+ADDR+PORT, reused for the upstream request to the core
+	host string
+	port int
+}
+
+// localTarget: loopback, private, link-local and unspecified addresses (and "localhost") never go into the
+// tunnel: they mean this computer or its own network, and through the tunnel they would reach the server's.
+func localTarget(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(host), ".")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(h, "[]"))
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() || ip.IsMulticast())
+}
+
+func (f *Front) handle(c net.Conn) {
+	f.Active.Add(1)
+	f.Total.Add(1)
+	defer f.Active.Add(-1)
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(15 * time.Second))
+	br := bufio.NewReader(c)
+	b, err := br.Peek(1)
+	if err != nil {
+		return
+	}
+	var t *target
+	var early []byte
+	if b[0] == 5 {
+		t, err = socksHandshake(br, c)
+	} else {
+		t, early, err = httpConnect(br, c)
+	}
+	if err != nil || t == nil {
+		return
+	}
+	c.SetDeadline(time.Time{})
+	// First flight: whatever the app sends right after the tunnel opens (TLS ClientHello).
+	first := early
+	if len(first) == 0 {
+		c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		buf := make([]byte, 65536)
+		n, rerr := br.Read(buf)
+		c.SetReadDeadline(time.Time{})
+		first = buf[:n]
+		if n == 0 && rerr != nil && !isTimeout(rerr) {
+			return
+		}
+	}
+	// Anything still buffered in br belongs to the app stream.
+	rest, _ := br.Peek(br.Buffered())
+	app := io.MultiReader(bytes.NewReader(append([]byte(nil), rest...)), c)
+	br.Discard(len(rest))
+	f.relay(c, app, t, first)
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+func socksHandshake(br *bufio.Reader, c net.Conn) (*target, error) {
+	h := make([]byte, 2)
+	if _, err := io.ReadFull(br, h); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(br, make([]byte, h[1])); err != nil {
+		return nil, err
+	}
+	c.Write([]byte{5, 0})
+	r := make([]byte, 4)
+	if _, err := io.ReadFull(br, r); err != nil {
+		return nil, err
+	}
+	var addr []byte
+	switch r[3] {
+	case 1:
+		addr = make([]byte, 4)
+	case 4:
+		addr = make([]byte, 16)
+	case 3:
+		l, err := br.ReadByte()
+		if err != nil {
+			return nil, err
+		}
+		addr = append([]byte{l}, make([]byte, l)...)
+		if _, err := io.ReadFull(br, addr[1:]); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("atyp")
+	}
+	if r[3] != 3 {
+		if _, err := io.ReadFull(br, addr); err != nil {
+			return nil, err
+		}
+	}
+	pb := make([]byte, 2)
+	if _, err := io.ReadFull(br, pb); err != nil {
+		return nil, err
+	}
+	if r[1] != 1 { // only CONNECT
+		c.Write([]byte{5, 7, 0, 1, 0, 0, 0, 0, 0, 0})
+		return nil, nil
+	}
+	var host string
+	if r[3] == 3 {
+		host = string(addr[1:])
+	} else {
+		host = net.IP(addr).String()
+	}
+	if localTarget(host) {
+		c.Write([]byte{5, 2, 0, 1, 0, 0, 0, 0, 0, 0}) // connection not allowed by ruleset
+		return nil, nil
+	}
+	c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+	req := append([]byte{r[3]}, addr...)
+	req = append(req, pb...)
+	return &target{req: req, host: host, port: int(binary.BigEndian.Uint16(pb))}, nil
+}
+
+// httpConnect handles "CONNECT host:port" (system proxies on Windows/macOS use it) and plain "GET http://..."
+// (forwarded as-is to port 80, so plain-HTTP sites work through the system proxy too).
+const maxHeader = 32 << 10 // request line + headers
+
+// readLine reads one line, refusing lines that would push the header past maxHeader.
+func readLine(br *bufio.Reader, budget *int) (string, error) {
+	var b []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		*budget -= len(chunk)
+		if *budget < 0 {
+			return "", errors.New("header too large")
+		}
+		b = append(b, chunk...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return string(b), err
+	}
+}
+
+func httpConnect(br *bufio.Reader, c net.Conn) (*target, []byte, error) {
+	budget := maxHeader
+	line, err := readLine(br, &budget)
+	if err != nil {
+		if err.Error() == "header too large" {
+			c.Write([]byte("HTTP/1.1 431 Request Header Fields Too Large\r\n\r\n"))
+		}
+		return nil, nil, err
+	}
+	parts := strings.Fields(line)
+	if len(parts) < 3 {
+		return nil, nil, errors.New("bad request")
+	}
+	var hdr bytes.Buffer
+	for {
+		l, err := readLine(br, &budget)
+		if err != nil {
+			if err.Error() == "header too large" {
+				c.Write([]byte("HTTP/1.1 431 Request Header Fields Too Large\r\n\r\n"))
+			}
+			return nil, nil, err
+		}
+		if l == "\r\n" || l == "\n" {
+			break
+		}
+		// hop-by-hop headers are ours to drop; one request per connection (the next one may be for another host)
+		ll := strings.ToLower(l)
+		if !strings.HasPrefix(ll, "proxy-") && !strings.HasPrefix(ll, "connection:") && !strings.HasPrefix(ll, "keep-alive:") {
+			hdr.WriteString(l)
+		}
+	}
+	method, uri := parts[0], parts[1]
+	var hostport string
+	var early []byte
+	if method == "CONNECT" {
+		hostport = uri
+	} else {
+		if !strings.HasPrefix(uri, "http://") {
+			c.Write([]byte("HTTP/1.1 400 Bad Request\r\n\r\n"))
+			return nil, nil, nil
+		}
+		rest := strings.TrimPrefix(uri, "http://")
+		path := "/"
+		if i := strings.IndexAny(rest, "/?"); i >= 0 {
+			hostport, path = rest[:i], rest[i:]
+			if path[0] == '?' {
+				path = "/" + path
+			}
+		} else {
+			hostport = rest
+		}
+		if _, _, err := net.SplitHostPort(hostport); err != nil {
+			hostport = net.JoinHostPort(strings.Trim(hostport, "[]"), "80")
+		}
+		early = []byte(fmt.Sprintf("%s %s %s\r\n%sConnection: close\r\n\r\n", method, path, parts[2], hdr.String()))
+	}
+	host, ps, err := net.SplitHostPort(hostport)
+	port, perr := strconv.Atoi(ps)
+	if err != nil || perr != nil || host == "" || len(host) > 255 || port < 1 || port > 65535 {
+		c.Write([]byte("HTTP/1.1 400 Bad Request\r\n\r\n"))
+		return nil, nil, errors.New("bad target")
+	}
+	if localTarget(host) {
+		c.Write([]byte("HTTP/1.1 403 Forbidden\r\n\r\n"))
+		return nil, nil, errors.New("local target")
+	}
+	if method == "CONNECT" {
+		c.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+	}
+	return &target{req: socksAddr(host, port), host: host, port: port}, early, nil
+}
+
+func socksAddr(host string, port int) []byte {
+	var b []byte
+	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
+		b = append([]byte{1}, ip.To4()...)
+	} else if ip != nil {
+		b = append([]byte{4}, ip.To16()...)
+	} else {
+		b = append([]byte{3, byte(len(host))}, host...)
+	}
+	return binary.BigEndian.AppendUint16(b, uint16(port))
+}
+
+// ---- upstream: SOCKS5 CONNECT through a core's per-variant inbound
+
+func socksConnect(ctx context.Context, port int, req []byte) (net.Conn, error) {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	c, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return nil, err
+	}
+	if tc, ok := c.(*net.TCPConn); ok {
+		tc.SetNoDelay(true)
+	}
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	fail := func(e error) (net.Conn, error) { c.Close(); return nil, e }
+	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
+		return fail(err)
+	}
+	h := make([]byte, 2)
+	if _, err := io.ReadFull(c, h); err != nil || h[1] != 0 {
+		return fail(errors.New("socks auth"))
+	}
+	if _, err := c.Write(append([]byte{5, 1, 0}, req...)); err != nil {
+		return fail(err)
+	}
+	r := make([]byte, 4)
+	if _, err := io.ReadFull(c, r); err != nil {
+		return fail(err)
+	}
+	if r[1] != 0 {
+		return fail(fmt.Errorf("socks reply %d", r[1]))
+	}
+	n := map[byte]int{1: 4, 4: 16}[r[3]]
+	if r[3] == 3 {
+		l := make([]byte, 1)
+		if _, err := io.ReadFull(c, l); err != nil {
+			return fail(err)
+		}
+		n = int(l[0])
+	}
+	if _, err := io.ReadFull(c, make([]byte, n+2)); err != nil {
+		return fail(err)
+	}
+	c.SetDeadline(time.Time{})
+	return c, nil
+}
+
+// ---- racing
+
+func replayable(first []byte) bool {
+	if len(first) == 0 || first[0] == 0x16 {
+		return true
+	}
+	for _, m := range []string{"GET ", "HEAD ", "OPTIONS "} {
+		if bytes.HasPrefix(first, []byte(m)) {
+			return true
+		}
+	}
+	return false
+}
+
+type win struct {
+	vid   string
+	conn  net.Conn
+	chunk []byte
+	lat   time.Duration
+}
+
+// racer: one contender. An error after the race was decided is reported as context.Canceled, so a loser that
+// was closed by us is not counted as a failure of its path.
+func (f *Front) racer(ctx context.Context, vid string, port int, t *target, first []byte, delay time.Duration) (*win, error) {
+	w, err := f.contend(ctx, port, t, first, delay)
+	if w != nil {
+		w.vid = vid
+	}
+	if err != nil && ctx.Err() != nil {
+		return nil, context.Canceled
+	}
+	return w, err
+}
+
+func (f *Front) contend(ctx context.Context, port int, t *target, first []byte, delay time.Duration) (*win, error) {
+	select {
+	case <-time.After(delay):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	t0 := time.Now()
+	c, err := socksConnect(ctx, port, t.req)
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	if len(first) > 0 {
+		if _, err := c.Write(first); err != nil {
+			c.Close()
+			return nil, err
+		}
+	}
+	c.SetReadDeadline(time.Now().Add(f.Sel.P().FirstReply))
+	buf := make([]byte, 65536)
+	n, err := c.Read(buf)
+	if n == 0 {
+		c.Close()
+		if err == nil {
+			err = errors.New("empty")
+		}
+		return nil, err
+	}
+	c.SetReadDeadline(time.Time{})
+	if ctx.Err() != nil { // lost the race after all
+		c.Close()
+		return nil, ctx.Err()
+	}
+	return &win{conn: c, chunk: buf[:n], lat: time.Since(t0)}, nil
+}
+
+func (f *Front) race(t *target, first []byte) *win {
+	nid := f.NetID()
+	p := f.Sel.P()
+	k := p.RaceK
+	if !replayable(first) {
+		k = 1
+	}
+	tried := map[string]bool{}
+	attempts := 0
+	for attempts < p.MaxAttempts {
+		n := k
+		if p.MaxAttempts-attempts < n {
+			n = p.MaxAttempts - attempts
+		}
+		wave := f.Sel.Wave(nid, n, tried)
+		if len(wave) == 0 {
+			return nil
+		}
+		attempts += len(wave)
+		ctx, cancel := context.WithCancel(context.Background())
+		type res struct {
+			w   *win
+			vid string
+			err error
+		}
+		ch := make(chan res, len(wave))
+		for i, vid := range wave {
+			tried[vid] = true
+			v := f.Sel.Variant(vid)
+			go func(i int, vid string, port int) {
+				w, err := f.racer(ctx, vid, port, t, first, time.Duration(i)*p.Stagger)
+				ch <- res{w, vid, err}
+			}(i, vid, v.Port)
+		}
+		var winner *win
+		for range wave {
+			r := <-ch
+			switch {
+			case r.err == nil && winner == nil:
+				winner = r.w
+				cancel()
+			case r.err == nil:
+				r.w.conn.Close()
+			case winner == nil || !errors.Is(r.err, context.Canceled):
+				if !errors.Is(r.err, context.Canceled) {
+					f.Sel.Failure(nid, r.vid, 1)
+					f.Emit(Event{"ev": "race_fail", "v": r.vid, "port": t.port, "err": short(r.err)})
+				}
+			}
+		}
+		cancel()
+		if winner != nil {
+			f.Sel.Success(nid, winner.vid, winner.lat)
+			f.Emit(Event{"ev": "race_win", "v": winner.vid, "port": t.port, "lat_ms": winner.lat.Milliseconds(),
+				"racers": len(wave), "wave": attempts})
+			return winner
+		}
+	}
+	return nil
+}
+
+func short(err error) string {
+	s := err.Error()
+	if len(s) > 80 {
+		s = s[:80]
+	}
+	return s
+}
+
+// ---- relay with the TLS-record freeze watchdog
+
+type tlsRecords struct {
+	isTLS   int    // -1 unknown, 0 no, 1 yes
+	pre     []byte // first byte(s) while isTLS is unknown
+	hdr     []byte
+	rem     int
+	records int
+}
+
+func (r *tlsRecords) feed(d []byte) {
+	if r.isTLS == -1 {
+		// the verdict needs two bytes, which may arrive in separate reads
+		r.pre = append(r.pre, d...)
+		if len(r.pre) < 2 {
+			return
+		}
+		if r.pre[0] >= 0x14 && r.pre[0] <= 0x17 && r.pre[1] == 3 {
+			r.isTLS = 1
+		} else {
+			r.isTLS = 0
+		}
+		d, r.pre = r.pre, nil
+	}
+	if r.isTLS != 1 {
+		return
+	}
+	for i := 0; i < len(d); {
+		if r.rem > 0 {
+			take := min(r.rem, len(d)-i)
+			r.rem -= take
+			i += take
+			continue
+		}
+		need := 5 - len(r.hdr)
+		end := min(i+need, len(d))
+		r.hdr = append(r.hdr, d[i:end]...)
+		i = end
+		if len(r.hdr) == 5 {
+			if r.hdr[0] < 0x14 || r.hdr[0] > 0x17 {
+				r.isTLS = 0
+				return
+			}
+			r.rem = int(binary.BigEndian.Uint16(r.hdr[3:5]))
+			r.hdr = r.hdr[:0]
+			r.records++
+		}
+	}
+}
+
+func (r *tlsRecords) midRecord() bool {
+	return (r.isTLS == -1 && len(r.pre) > 0 && r.pre[0] >= 0x14 && r.pre[0] <= 0x17) || (r.isTLS == 1 && (r.rem > 0 || (len(r.hdr) > 0 && len(r.hdr) < 5)))
+}
+
+func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
+	w := f.race(t, first)
+	if w == nil {
+		f.Failed.Add(1)
+		f.Emit(Event{"ev": "conn_failed", "port": t.port})
+		return
+	}
+	nid := f.NetID()
+	up := w.conn
+	defer up.Close()
+	var mu sync.Mutex
+	rec := &tlsRecords{isTLS: -1}
+	var down int64
+	last := time.Now()
+	start := time.Now()
+	onDown := func(d []byte) {
+		mu.Lock()
+		rec.feed(d)
+		down += int64(len(d))
+		last = time.Now()
+		mu.Unlock()
+	}
+	onDown(w.chunk)
+	if _, err := c.Write(w.chunk); err != nil {
+		return
+	}
+	done := make(chan struct{}, 2)
+	go func() { // app -> path
+		io.Copy(up, app)
+		if tc, ok := up.(*net.TCPConn); ok {
+			tc.CloseWrite()
+		}
+		done <- struct{}{}
+	}()
+	go func() { // path -> app
+		buf := make([]byte, 65536)
+		for {
+			n, err := up.Read(buf)
+			if n > 0 {
+				onDown(buf[:n])
+				if _, werr := c.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		// the server finished: tell the app at once (EOF), it may still be sending
+		if tc, ok := c.(*net.TCPConn); ok {
+			tc.CloseWrite()
+		}
+		done <- struct{}{}
+	}()
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			// one direction ended; give the other a moment, then close both
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
+			return
+		case <-tick.C:
+			mu.Lock()
+			stalled := rec.midRecord() && time.Since(last) >= f.Sel.P().Stall
+			b, n := down, rec.records
+			mu.Unlock()
+			if stalled {
+				age := time.Since(start)
+				f.Freezes.Add(1)
+				f.Sel.Freeze(nid, w.vid, b, n, age)
+				f.Emit(Event{"ev": "freeze", "v": w.vid, "port": t.port, "bytes": b, "records": n,
+					"age_s": age.Round(100 * time.Millisecond).Seconds()})
+				f.Log(fmt.Sprintf("freeze on %s: %d B, %d TLS records, %.1fs; closing flow", w.vid, b, n, age.Seconds()))
+				return
+			}
+		}
+	}
+}

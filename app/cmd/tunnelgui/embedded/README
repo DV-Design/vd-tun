@@ -1,0 +1,1 @@
+tools/package.sh copies the cores for the target OS here before building with -tags embedcores.

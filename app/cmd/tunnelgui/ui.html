@@ -1,0 +1,136 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VD-TUN</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14171c;--mute:#667085;--line:#e4e7ec;--blue:#2563eb;--green:#16a34a;--red:#dc2626;--amber:#b45309}
+@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1b1e23;--fg:#eceff3;--mute:#9aa4b2;--line:#2b3038}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 "Segoe UI",system-ui,-apple-system,sans-serif}
+.wrap{max-width:460px;margin:0 auto;padding:18px 18px 12px}
+header{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;margin-bottom:14px}
+header svg{width:26px;height:26px;color:var(--blue)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:12px}
+.hero{text-align:center;padding:26px 18px}
+.power{width:132px;height:132px;border-radius:50%;border:0;cursor:pointer;display:grid;place-items:center;margin:0 auto 14px;
+background:var(--line);color:var(--mute);transition:.2s}
+.power svg{width:52px;height:52px}.power.on{background:var(--green);color:#fff;box-shadow:0 0 0 10px rgba(22,163,74,.15)}
+.power.bad{background:#fde68a;color:var(--amber)}.power:disabled{opacity:.5;cursor:default}
+.title{font-size:20px;font-weight:700}.sub{color:var(--mute);font-size:13px;margin-top:4px}
+.big{display:block;width:100%;padding:12px;border-radius:10px;border:0;font:600 15px inherit;font-family:inherit;cursor:pointer;margin-top:14px;
+background:var(--blue);color:#fff}.big.off{background:var(--line);color:var(--fg)}
+.notice{background:#fef3c7;color:#78350f;border-radius:10px;padding:10px 12px;margin-top:12px;font-size:14px;text-align:left}
+.msg{background:#fee2e2;color:#7f1d1d;border-radius:10px;padding:10px 12px;margin-top:12px;font-size:14px;text-align:left;word-break:break-word}
+.info{background:#dcfce7;color:#14532d}
+h2{font-size:17px;margin:0 0 6px}p{margin:0 0 10px;color:var(--mute);font-size:14px}
+input[type=text]{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:14px inherit;font-family:inherit}
+.row{display:flex;gap:8px;margin-top:10px}.row button{flex:1}
+button.sec{padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:14px inherit;font-family:inherit;cursor:pointer}
+button.pri{padding:10px;border-radius:10px;border:0;background:var(--blue);color:#fff;font:600 14px inherit;font-family:inherit;cursor:pointer}
+details summary{cursor:pointer;font-weight:600;list-style:none}details summary::-webkit-details-marker{display:none}
+details summary:after{content:"▾";float:right;color:var(--mute)}details[open] summary:after{content:"▴"}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line)}.opt:first-of-type{border-top:0}
+.opt input{margin-top:3px}.opt small{display:block;color:var(--mute);font-size:12.5px}.opt.dis{opacity:.5}
+label.lbl{display:block;font-size:13px;color:var(--mute);margin:14px 0 4px}select{padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:14px inherit}
+footer{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--mute);font-size:12.5px;padding:4px 2px}
+footer button{background:none;border:0;color:var(--red);cursor:pointer;font:13px inherit;padding:4px}
+.dtres{font-size:14.5px;padding:10px 12px;border-radius:10px;background:var(--bg);margin-bottom:4px}
+.dtres.good{background:#dcfce7;color:#14532d}.dtres.bad{background:#fee2e2;color:#7f1d1d}
+@media (prefers-color-scheme:dark){.dtres.good{background:#14532d;color:#dcfce7}.dtres.bad{background:#7f1d1d;color:#fee2e2}}
+[hidden]{display:none!important}
+</style></head>
+<body><div class="wrap">
+<header><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 20V11a8 8 0 0 1 16 0v9"/><path d="M8.5 20v-8a3.5 3.5 0 0 1 7 0v8"/></svg>VD-TUN</header>
+
+<div class="card hero" id="main">
+  <button class="power" id="power" aria-label=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg></button>
+  <div class="title" id="title"></div>
+  <div class="sub" id="sub"></div>
+  <div class="sub" id="user"></div>
+  <button class="big" id="connb" hidden></button>
+  <div class="notice" id="notice" hidden></div>
+  <div class="msg" id="msg" hidden></div>
+  <button class="big" id="retry" hidden></button>
+</div>
+
+<div class="card" id="add" hidden>
+  <h2 id="t_add_title"></h2><p id="t_add_hint"></p>
+  <input type="text" id="link" autocomplete="off" spellcheck="false">
+  <div class="row"><button class="sec" id="pasteb"></button><button class="pri" id="addb"></button></div>
+  <div class="msg" id="addmsg" hidden></div>
+</div>
+
+<div class="card" id="dtcard" hidden>
+  <h2 id="t_dt_title"></h2><p id="t_dt_about"></p>
+  <div class="dtres" id="dtres"></div><div class="sub" id="dtwhen"></div>
+  <div class="row"><button class="sec" id="dtb"></button><button class="pri" id="dtact" hidden></button></div>
+  <label class="opt" style="margin-top:8px"><input type="checkbox" id="direct"><span><b id="t_direct"></b><small id="t_direct_tip"></small></span></label>
+</div>
+
+<div class="card"><details id="settings"><summary id="t_settings"></summary>
+  <label class="lbl" id="t_mode"></label>
+  <label class="opt"><input type="radio" name="mode" value="proxy"><span><b id="t_mode_proxy"></b><small id="t_mode_proxy_tip"></small></span></label>
+  <label class="opt" id="tunopt"><input type="radio" name="mode" value="tun"><span><b id="t_mode_tun"></b><small id="t_mode_tun_tip"></small></span></label>
+  <button class="sec" id="adminb" hidden style="width:100%;margin:2px 0 8px"></button>
+  <label class="lbl" id="t_language"></label>
+  <select id="lang"><option value="auto" id="t_lang_auto"></option><option value="en">English</option><option value="ru">Русский</option></select>
+  <div class="row"><button class="sec" id="updateb"></button><button class="sec" id="changeb"></button></div>
+  <div class="row"><button class="sec" id="folderb"></button></div>
+</details></div>
+
+<footer><span id="t_close_hint"></span><button id="quitb"></button></footer>
+</div>
+<script>
+var S={},T={},gen=0,showAdd=false,busy=false;
+function $(i){return document.getElementById(i)}
+function api(p,b){return fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json','X-VDTUN':'1'},body:JSON.stringify(b||{})})
+ .then(function(r){return r.json()}).then(function(j){load();return j})}
+function txt(i,k){var e=$(i);if(e)e.textContent=T[k]||''}
+function labels(){['add_title','add_hint','settings','mode','mode_proxy','mode_proxy_tip','mode_tun','mode_tun_tip','direct','direct_tip','language','lang_auto']
+ .forEach(function(k){txt('t_'+k,k)});
+ txt('t_dt_title','dt_title');txt('t_dt_about','dt_about');
+ $('t_close_hint').textContent=S.os=='darwin'?T.close_hint_mac:T.close_hint;
+ $('link').placeholder=T.link_ph;$('pasteb').textContent=T.paste;$('addb').textContent=busy?T.adding:T.add;
+ $('updateb').textContent=T.update_profile;$('changeb').textContent=T.change_profile;$('folderb').textContent=T.open_folder;
+ $('quitb').textContent=T.quit;$('retry').textContent=T.retry;document.documentElement.lang=S.lang_ui||'en'}
+function show(e,s){var x=$(e);if(s){x.textContent=s;x.hidden=false}else x.hidden=true}
+function render(){
+ T=S.t||{};labels();
+ var p=$('power'),noProf=S.state=='noprofile';
+ p.className='power'+(S.state=='on'?' on':S.state=='bad'?' bad':'');p.disabled=!S.running;p.hidden=noProf;
+ p.setAttribute('aria-label',S.connected?T.disconnect:T.connect);p.title=S.connected?T.disconnect:T.connect;
+ $('title').textContent=S.title||'';$('sub').textContent=S.sub||'';$('user').textContent=S.user?T.profile.replace('%s',S.user):'';
+ show('notice',S.notice);
+ var m=$('msg');m.className='msg'+(S.info?' info':'');show('msg',S.msg||S.info);
+ $('retry').hidden=!(S.state=='error');
+ var c=$('connb');c.hidden=!S.running;c.textContent=S.connected?T.disconnect:T.connect;c.className='big'+(S.connected?' off':'');
+ $('add').hidden=!(noProf||showAdd);
+ document.querySelectorAll('input[name=mode]').forEach(function(r){r.checked=r.value==S.on_mode});
+ var t=document.querySelector('input[value=tun]');t.disabled=!S.can_tun;$('tunopt').className='opt'+(S.can_tun?'':' dis');
+ $('t_mode_tun_tip').textContent=S.can_tun?T.mode_tun_tip:(T.tun_short+' — '+(S.tun_why||''));
+ var ab=$('adminb');ab.hidden=!S.can_elevate;ab.textContent=T.run_admin;
+ $('direct').checked=!!S.direct;$('direct').disabled=!S.running;$('lang').value=S.lang||'auto';
+ $('updateb').disabled=!S.running;
+ var d=S.dt||{};$('dtcard').hidden=!S.running;$('dtres').textContent=d.text||'';
+ $('dtres').className='dtres'+(d.verdict?(d.good?' good':' bad'):'');$('dtwhen').textContent=d.when||'';
+ $('dtb').textContent=d.tested?T.dt_again:T.dt_button;$('dtb').disabled=!!d.running;
+ var a=$('dtact');a.hidden=!d.action||d.running;a.textContent=d.action=='enable'?T.dt_enable:T.dt_disable;a.dataset.on=d.action=='enable'?'1':''}
+var fails=0;
+function load(){return fetch('/api/status').then(function(r){fails=0;if(r.status==403){window.close();document.body.textContent='VD-TUN';throw 0}return r.json()})
+ .then(function(j){S=j;if(!gen)gen=j.gen;else if(j.gen>gen){window.close()}render()}).catch(function(){if(++fails>=3)window.close()})}
+$('power').onclick=$('connb').onclick=function(){api('connect',{on:!S.connected})};
+$('retry').onclick=function(){api('restart')};
+$('pasteb').onclick=function(){if(navigator.clipboard&&navigator.clipboard.readText){navigator.clipboard.readText().then(function(t){$('link').value=t.trim()},function(){$('link').focus()})}else $('link').focus()};
+$('addb').onclick=function(){var v=$('link').value.trim();if(!v){$('link').focus();return}busy=true;labels();show('addmsg','');
+ api('import',{link:v}).then(function(j){busy=false;if(j.error){show('addmsg',j.error)}else{$('link').value='';showAdd=false}render()},function(){busy=false;render()})};
+$('link').onkeydown=function(e){if(e.key=='Enter')$('addb').onclick()};
+$('changeb').onclick=function(){showAdd=!showAdd;render();if(showAdd)$('link').focus()};
+$('updateb').onclick=function(){api('update')};
+$('dtb').onclick=function(){api('directtest')};
+$('dtact').onclick=function(){api('direct',{on:$('dtact').dataset.on=='1'})};
+$('adminb').onclick=function(){api('elevate')};
+$('folderb').onclick=function(){api('folder')};
+document.querySelectorAll('input[name=mode]').forEach(function(r){r.onchange=function(){api('mode',{mode:r.value})}});
+$('direct').onchange=function(){api('direct',{on:$('direct').checked})};
+$('lang').onchange=function(){api('lang',{lang:$('lang').value})};
+$('quitb').onclick=function(){if(confirm(T.quit_confirm))api('quit').then(function(){window.close()},function(){window.close()})};
+load();setInterval(load,2000);
+</script></body></html>

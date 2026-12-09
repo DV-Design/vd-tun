@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app">VD-TUN</string>
+    <string name="connect">Подключить</string>
+    <string name="disconnect">Отключить</string>
+    <string name="paste_link">Вставить ссылку профиля</string>
+    <string name="update_profile">Обновить профиль</string>
+    <string name="direct">Прямые пути в Италию</string>
+    <string name="direct_tip">Быстрее, но работает не у всех провайдеров. Если после включения интернет пропал или стал медленным — выключите. Если трафик не пойдёт, приложение выключит это само.</string>
+    <string name="no_profile">Профиль не добавлен</string>
+    <string name="no_profile_how">Скопируйте ссылку профиля и нажмите «Вставить ссылку профиля» — или откройте ссылку на этом телефоне.</string>
+    <string name="off">Выключено</string>
+    <string name="starting">Запуск…</string>
+    <string name="working">Работает · путей: %1$d</string>
+    <string name="no_paths">Нет рабочих путей — ищу</string>
+    <string name="suspended">Доступ приостановлен администратором</string>
+    <string name="revoked">Профиль отозван</string>
+    <string name="profile">Профиль: %1$s</string>
+    <string name="net_line">Сеть: %1$s · соединений: %2$d</string>
+    <string name="profile_added">Профиль добавлен: %1$s</string>
+    <string name="failed">Не удалось: %1$s</string>
+    <string name="no_link">В буфере обмена нет ссылки профиля</string>
+    <string name="notif_channel">Подключение</string>
+    <string name="notif_on">VD-TUN включён</string>
+    <string name="vpn_denied">Разрешение на VPN не дано</string>
+    <string name="direct_badge">быстрее</string>
+    <string name="direct_checking">Проверяю прямые пути…</string>
+    <string name="direct_ok">Прямые пути работают</string>
+    <string name="direct_auto_off">Выключено автоматически: в этой сети прямые пути не работают. Трафик снова идёт через вход в РФ.</string>
+    <string name="connected">Подключено</string>
+    <string name="connecting">Подключение…</string>
+    <string name="tap_connect">Нажмите, чтобы подключиться</string>
+    <string name="tap_disconnect">Нажмите, чтобы отключиться</string>
+    <string name="download">Загрузка</string>
+    <string name="upload">Отдача</string>
+    <string name="total">всего %1$s</string>
+    <string name="profile_card">Профиль</string>
+    <string name="paste_short">Вставить ссылку</string>
+    <string name="update_short">Обновить</string>
+    <string name="paths_line">%1$s · путей: %2$d</string>
+    <string name="session">Сеанс %1$s</string>
+    <string name="no_profile_button">Сначала добавьте профиль</string>
+</resources>

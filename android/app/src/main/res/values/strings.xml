@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app">VD-TUN</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="paste_link">Paste profile link</string>
+    <string name="update_profile">Update profile now</string>
+    <string name="direct">Direct paths to Italy</string>
+    <string name="direct_tip">Faster, but does not work with every provider. If the internet stops or slows down after turning it on, turn it off. If traffic does not get through, the app turns it off by itself.</string>
+    <string name="no_profile">No profile yet</string>
+    <string name="no_profile_how">Copy your profile link, then tap “Paste profile link” — or open the link on this phone.</string>
+    <string name="off">Off</string>
+    <string name="starting">Starting…</string>
+    <string name="working">Working · paths: %1$d</string>
+    <string name="no_paths">No working paths — searching</string>
+    <string name="suspended">Access paused by the administrator</string>
+    <string name="revoked">Profile revoked</string>
+    <string name="profile">Profile: %1$s</string>
+    <string name="net_line">Network: %1$s · connections: %2$d</string>
+    <string name="profile_added">Profile added: %1$s</string>
+    <string name="failed">Failed: %1$s</string>
+    <string name="no_link">No profile link in the clipboard</string>
+    <string name="notif_channel">Connection</string>
+    <string name="notif_on">VD-TUN is on</string>
+    <string name="vpn_denied">VPN permission was not given</string>
+    <string name="direct_badge">faster</string>
+    <string name="direct_checking">Checking direct paths…</string>
+    <string name="direct_ok">Direct paths work</string>
+    <string name="direct_auto_off">Turned off automatically: direct paths do not work in this network. Traffic goes through the Russian entry again.</string>
+    <string name="connected">Connected</string>
+    <string name="connecting">Connecting…</string>
+    <string name="tap_connect">Tap to connect</string>
+    <string name="tap_disconnect">Tap to disconnect</string>
+    <string name="download">Download</string>
+    <string name="upload">Upload</string>
+    <string name="total">total %1$s</string>
+    <string name="profile_card">Profile</string>
+    <string name="paste_short">Paste link</string>
+    <string name="update_short">Update</string>
+    <string name="paths_line">%1$s · paths: %2$d</string>
+    <string name="session">Session %1$s</string>
+    <string name="no_profile_button">Add a profile first</string>
+</resources>

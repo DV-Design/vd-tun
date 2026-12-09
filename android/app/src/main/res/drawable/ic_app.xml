@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- arch on a dark circle -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#1F2A44" android:pathData="M24,2a22,22 0 1,0 0.01,0z" />
+    <path android:fillColor="#4FC3F7"
+        android:pathData="M12,36 L12,24 A12,12 0 0,1 36,24 L36,36 L30,36 L30,24 A6,6 0 0,0 18,24 L18,36 Z" />
+</vector>

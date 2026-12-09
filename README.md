@@ -1,0 +1,66 @@
+# VD-TUN
+
+A client that keeps several tunnel paths ready and uses whichever works in the current network.
+Desktop (macOS, Windows) and Android.
+
+- **Paths.** A signed profile lists the paths: [sing-box](https://github.com/SagerNet/sing-box) (Reality) and
+  [Xray](https://github.com/XTLS/Xray-core) (XHTTP). The cores run as separate processes and the controller
+  picks among them. It learns which paths work in each network (home Wi-Fi, each mobile operator) and closes
+  connections that freeze.
+- **Russian sites go direct.** Russian domains and addresses bypass the tunnel.
+- **Profiles.** A profile is added from a link (`vdtun://add?u=https://…/vdtun.json`) and refreshed by itself
+  (ETag). It is checked against the Ed25519 public key in `app/mobile/tactics.pub` and
+  `app/cmd/*/tactics.pub`, so to use your own servers, replace that key with yours.
+- **Android:** a VpnService with a round connect button, traffic (speed and totals for the session),
+  and a "direct paths" option that turns itself off when direct paths do not work in the network.
+- **Desktop:** a tray app with three modes: system proxy, whole computer (TUN), or configured apps only
+  (SOCKS5/HTTP on 127.0.0.1:1080).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `app/internal/app` | controller: profile, path selection, probes, status page |
+| `app/internal/selector` | which path to use, learned per network |
+| `app/internal/front` | local SOCKS5 + HTTP proxy, racing paths, freeze detection |
+| `app/internal/mobiletun` | Android network stack on the TUN descriptor (gVisor), DNS, traffic counters |
+| `app/internal/bundle`, `profile` | signed profiles, profile links |
+| `app/mobile` | Go library for Android (gomobile) |
+| `app/cmd/tunnelgui` | desktop app with tray and window |
+| `app/cmd/tunnelapp` | headless controller |
+| `android/` | Android app (Java, no extra libraries) |
+| `tools/` | build scripts for the cores and the APK |
+
+## Build
+
+Needs Go 1.27+.
+
+```bash
+cd app && go test ./...
+```
+
+Cores (xray, sing-box) are built from source with vulnerable libraries bumped:
+
+```bash
+TARGETS="darwin/arm64 windows/amd64" tools/build-cores.sh   # -> out/cores/<os>-<arch>/
+```
+
+Android APK (also needs gomobile, JDK 17+, Android SDK and NDK):
+
+```bash
+go install golang.org/x/mobile/cmd/gomobile@latest
+tools/build-android.sh   # -> android/app/build/outputs/apk/release/
+```
+
+To sign a release, put `out/android/release.properties` (`storeFile`, `storePassword`, `keyAlias`,
+`keyPassword`) next to the repository. It is never committed. Without it the release APK is unsigned.
+
+See `app/SECURITY.md` for the security review notes (in Russian).
+
+## Author and license
+
+Developed by **Daniil Vaverniak** ([DV-Design](https://github.com/DV-Design)).
+Released under the [MIT License](LICENSE).
+
+The cores are separate projects under their own licenses: sing-box (GPL-3.0) and Xray-core (MPL-2.0).
+They are built from source by `tools/build-cores.sh` and are not part of this repository.
