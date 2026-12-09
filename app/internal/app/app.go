@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,9 +55,10 @@ const (
 )
 
 type App struct {
-	cfg   Config
-	dir   string
-	bpath string
+	Helper TUNHelper // set before Start (macOS): whole-computer mode without running the app as root
+	cfg    Config
+	dir    string
+	bpath  string
 
 	mu       sync.Mutex
 	payload  *bundle.Payload
@@ -79,6 +81,7 @@ type App struct {
 	ctx         context.Context // set by Start, cancelled by Stop
 	wg          sync.WaitGroup
 	dt          directTest
+	guard       directGuard
 }
 
 // Logf writes one log line; line breaks in the values (from a server or a link) cannot forge extra lines.
@@ -116,7 +119,7 @@ func New(cfg Config) (*App, error) {
 	a.nid.Store(nid)
 	a.label.Store(label)
 	a.Sel.Touch(nid, label)
-	a.Front = &front.Front{Sel: a.Sel, NetID: a.NetID, Log: func(s string) { Logf("%s", s) }, Emit: a.tel.emit}
+	a.Front = &front.Front{Sel: a.Sel, NetID: a.NetID, Log: func(s string) { Logf("%s", s) }, Emit: a.onFrontEvent}
 	return a, nil
 }
 
@@ -240,7 +243,7 @@ func (a *App) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel, a.ctx = cancel, ctx
 	a.loadDirectReports()
-	for _, f := range []func(context.Context){a.watchNetwork, a.probeLoop, a.saveLoop} {
+	for _, f := range []func(context.Context){a.watchNetwork, a.probeLoop, a.saveLoop, a.guardLoop} {
 		a.wg.Add(1)
 		go func(f func(context.Context)) { defer a.wg.Done(); f(ctx) }(f)
 	}
@@ -260,10 +263,12 @@ func (a *App) Start() error {
 	return nil
 }
 
-// SetAllowDirect: the user's switch for direct paths to the foreign exit (off by default).
+// SetAllowDirect: the user's switch for direct paths to the foreign exit. On: used automatically in networks where
+// a check finds them working (and dropped again when they break); off: never.
 func (a *App) SetAllowDirect(on bool) {
 	p := a.Sel.P()
 	p.AllowDirect = on
+	defer a.kickDirectCheck() // turned on where they were found broken: see whether they work now
 	a.Sel.SetPolicy(p)
 	Logf("direct paths: %v", on)
 	if on {
@@ -313,16 +318,28 @@ func (a *App) Mode() string {
 	return a.mode
 }
 
-// CanTUN: whole-computer mode needs sing-box and administrator rights. The reason is an i18n key.
+// TUNHelper: whole-computer mode through a root helper (macOS) when the app itself runs without rights.
+type TUNHelper interface {
+	Ready() (bool, string) // installed and of this build; else an i18n key (need_helper, update_helper)
+	Start(port int, ips []string) error
+	Stop()
+}
+
+// CanTUN: whole-computer mode needs sing-box and administrator rights (or the helper). The reason is an i18n key.
 func (a *App) CanTUN() (bool, string) {
 	if a.Cores.Bins["singbox"] == "" {
 		return false, "no_singbox"
 	}
-	if !sysbin.Elevated() {
-		return false, "need_admin"
+	if sysbin.Elevated() {
+		return true, ""
 	}
-	return true, ""
+	if a.Helper != nil {
+		return a.Helper.Ready()
+	}
+	return false, "need_admin"
 }
+
+func (a *App) viaHelper() bool { return !sysbin.Elevated() && a.Helper != nil }
 
 // SetMode switches between off / system proxy / TUN, undoing the previous mode first.
 func (a *App) SetMode(m string) error {
@@ -337,7 +354,11 @@ func (a *App) SetMode(m string) error {
 			Logf("system proxy restore: %v", err)
 		}
 	case ModeTUN:
-		a.Cores.StopExtra("tun")
+		if a.viaHelper() {
+			a.Helper.Stop()
+		} else {
+			a.Cores.StopExtra("tun")
+		}
 	}
 	a.mode = ModeOff
 	switch m {
@@ -353,6 +374,14 @@ func (a *App) SetMode(m string) error {
 		a.mu.Lock()
 		ips := tun.ServerIPs(a.payload.Variants)
 		a.mu.Unlock()
+		if a.viaHelper() {
+			_, ps, _ := net.SplitHostPort(a.cfg.Listen)
+			port, _ := strconv.Atoi(ps)
+			if err := a.Helper.Start(port, ips); err != nil {
+				return fmt.Errorf("TUN: %v", err)
+			}
+			break
+		}
 		cfg, err := tun.Config(tun.Options{Mixed: a.cfg.Listen, ServerIPs: ips, RUDomains: sysproxy.RUDomains,
 			RuleSetDir: a.dir})
 		if err != nil {
@@ -420,6 +449,7 @@ func (a *App) watchNetwork(ctx context.Context) {
 		a.label.Store(label)
 		a.tel.emit(front.Event{"ev": "network", "net": nid})
 		go a.probeAll(ctx, true)
+		a.kickDirectCheck()
 	}
 }
 
@@ -591,6 +621,22 @@ func (a *App) apply(pl *bundle.Payload, raw []byte) error {
 	return nil
 }
 
+// UpdateLinks: where the profile comes from, the saved link first; that server also serves new app versions.
+func (a *App) UpdateLinks() []profile.Link {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []profile.Link
+	if a.src != nil {
+		out = append(out, a.src.Link)
+	}
+	for _, s := range a.payload.Sources {
+		if l, err := profile.Parse(s); err == nil && (a.src == nil || l.URL != a.src.URL) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // ---- status
 
 // Profile: status ("active", "suspended", "revoked"), user and the message for the user in the app's language.
@@ -621,10 +667,11 @@ func (a *App) Status() map[string]interface{} {
 	// same top-level shape as the Python trial controller, so tests/trial.py drives both
 	return map[string]interface{}{
 		"bundle": ver, "user": user, "profile": pst, "notice": notice, "uptime_s": int(time.Since(a.started).Seconds()),
-		"allow_direct": a.AllowDirect(), "listen": a.cfg.Listen, "mode": a.Mode(), "lang": a.Lang(), "bundle_expired": a.bundleExpired(),
+		"allow_direct": a.AllowDirect(), "direct_state": a.DirectState(), "listen": a.cfg.Listen, "mode": a.Mode(), "lang": a.Lang(), "bundle_expired": a.bundleExpired(),
 		"cores": a.Cores.Status(),
 		"front": map[string]int64{"active": a.Front.Active.Load(), "total": a.Front.Total.Load(),
-			"failed": a.Front.Failed.Load(), "freezes_closed": a.Front.Freezes.Load()},
+			"failed": a.Front.Failed.Load(), "freezes_closed": a.Front.Freezes.Load(),
+			"down": a.Front.Down.Load(), "up": a.Front.Up.Load()},
 		"network": q.Network, "label": q.Label, "threshold_network": q.Threshold,
 		"freezes": q.Freezes, "variants": q.Variants,
 	}

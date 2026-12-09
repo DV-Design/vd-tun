@@ -46,6 +46,18 @@ func TestDirectOffByDefault(t *testing.T) {
 		}
 	}
 	s2 := newSel(t, true)
+	for i := 0; i < 50; i++ { // allowed, but not checked in this network yet: not a first choice
+		if w := s2.Wave("n", 1, nil); in(w, "it-a") || in(w, "it-b") {
+			t.Fatalf("unchecked direct variant first: %v", w)
+		}
+	}
+	if s2.DirectChecked("n") {
+		t.Fatal("checked before any check")
+	}
+	s2.ClearDirectDown("n") // a check found them working
+	if !s2.DirectChecked("n") || s2.DirectChecked("other") {
+		t.Fatal("check result not kept per network")
+	}
 	seen := map[string]bool{}
 	for i := 0; i < 50; i++ {
 		for _, id := range s2.Wave("n", 10, nil) {
@@ -213,5 +225,64 @@ func TestBetaSampleRange(t *testing.T) {
 				t.Fatalf("beta(%v) = %v", ab, x)
 			}
 		}
+	}
+}
+
+func TestDirectDownSendsDirectPathsLast(t *testing.T) {
+	vs := []*Variant{{ID: "it", Tags: []string{"direct-foreign"}, Port: 1}, {ID: "ru", Tags: []string{"ru-entry"}, Port: 2}}
+	p := DefaultPolicy()
+	p.AllowDirect = true
+	s := New(vs, p, filepath.Join(t.TempDir(), "s.json"))
+	for i := 0; i < 20; i++ { // the direct path has been the better one
+		s.Success("n", "it", 50*time.Millisecond)
+	}
+	s.SetDirectDown("n", time.Now().Add(time.Hour), "froze")
+	for i := 0; i < 50; i++ {
+		if w := s.Wave("n", 1, nil); len(w) != 1 || w[0] != "ru" {
+			t.Fatalf("direct down: wave %v", w)
+		}
+	}
+	// only as a last resort
+	if w := s.Wave("n", 1, map[string]bool{"ru": true}); len(w) != 1 || w[0] != "it" {
+		t.Fatalf("last resort: %v", w)
+	}
+	// other networks are not affected; the mark survives a restart
+	if down, _, _, _ := s.DirectDown("other"); down {
+		t.Fatal("other network marked")
+	}
+	s.Save()
+	s2 := New(vs, p, s.path)
+	if down, _, _, why := s2.DirectDown("n"); !down || why != "froze" {
+		t.Fatal("mark lost on restart")
+	}
+	s2.ClearDirectDown("n")
+	if w := s2.Wave("n", 1, nil); w[0] != "it" {
+		t.Fatalf("cleared: %v", w)
+	}
+}
+
+func TestTimingShorterWhereFlowsFreeze(t *testing.T) {
+	vs := []*Variant{{ID: "a", Tags: []string{"ru-entry"}, Port: 1}, {ID: "b", Tags: []string{"ru-entry"}, Port: 2}}
+	p := DefaultPolicy()
+	s := New(vs, p, filepath.Join(t.TempDir(), "s.json"))
+	if st, fr := s.Timing("n", true); st != p.Stall || fr != p.FirstReply {
+		t.Fatalf("calm network: %v %v", st, fr)
+	}
+	s.Freeze("n", "a", 12000, 3, time.Second)
+	s.Freeze("n", "b", 11000, 3, time.Second) // two paths, no burst on either
+	if st, fr := s.Timing("n", true); st != p.StallFast || fr != p.FirstReplyFast {
+		t.Fatalf("network with freezes, TLS: %v %v", st, fr)
+	}
+	if st, fr := s.Timing("n", false); st != p.StallFast || fr != p.FirstReply {
+		t.Fatalf("network with freezes, not TLS (server may think long): %v %v", st, fr)
+	}
+	if st, _ := s.Timing("other", true); st != p.Stall {
+		t.Fatal("another network affected")
+	}
+	if s.Freeze("n", "a", 9000, 2, time.Second) != true { // second on "a" within the window
+		t.Fatal("burst not reported")
+	}
+	if w := s.Wave("n", 1, nil); w[0] != "b" {
+		t.Fatalf("burst path not put aside: %v", w)
 	}
 }

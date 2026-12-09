@@ -60,6 +60,14 @@ type Net struct {
 	Seen    float64         `json:"seen"`
 	Freezes []Freeze        `json:"freezes"`
 	Arms    map[string]*Arm `json:"arms"`
+	// Direct paths found broken in this network (unix seconds; 0 = not): they all go to the last tier, used only
+	// if nothing else works, until a check at DirectRecheck finds them working again.
+	DirectDown    float64 `json:"direct_down,omitempty"`
+	DirectRecheck float64 `json:"direct_recheck,omitempty"`
+	DirectWhy     string  `json:"direct_why,omitempty"`
+	// DirectOK: when direct paths were last found working here. Until a check finds them working, a network's
+	// direct paths are used only as a last resort.
+	DirectOK float64 `json:"direct_ok,omitempty"`
 }
 
 type Selector struct {
@@ -229,7 +237,8 @@ func (s *Selector) Failure(nid, vid string, w float64) {
 	s.failureLocked(nid, vid, w)
 }
 
-func (s *Selector) Freeze(nid, vid string, bytes int64, records int, age time.Duration) {
+// Freeze records a frozen flow; it reports whether it made a burst (the path is then put aside here).
+func (s *Selector) Freeze(nid, vid string, bytes int64, records int, age time.Duration) (burst bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := s.net(nid)
@@ -237,9 +246,97 @@ func (s *Selector) Freeze(nid, vid string, bytes int64, records int, age time.Du
 	if v := s.variants[vid]; v != nil {
 		tags = v.Tags
 	}
-	n.Freezes = append(n.Freezes, Freeze{T: now(), V: vid, Bytes: bytes, Records: records, Age: age.Seconds(), Tags: tags})
+	t := now()
+	n.Freezes = append(n.Freezes, Freeze{T: t, V: vid, Bytes: bytes, Records: records, Age: age.Seconds(), Tags: tags})
 	s.failureLocked(nid, vid, 2)
+	c := 0
+	for _, f := range n.Freezes {
+		if f.V == vid && f.T >= t-s.Policy.BurstWindow.Seconds() {
+			c++
+		}
+	}
+	if c >= s.Policy.BurstN {
+		a := s.arm(nid, vid)
+		a.CoolUntil = math.Max(a.CoolUntil, t+s.Policy.BurstCool.Seconds())
+		return true
+	}
+	return false
 }
+
+// Troubled: flows froze in this network lately (any path).
+func (s *Selector) Troubled(nid string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.troubledLocked(nid)
+}
+
+func (s *Selector) troubledLocked(nid string) bool {
+	since := now() - s.Policy.FreezeFlagWindow.Seconds()
+	c := 0
+	for _, f := range s.net(nid).Freezes {
+		if f.T >= since {
+			c++
+		}
+	}
+	return c >= s.Policy.FreezeFlagN
+}
+
+// Timing: the watchdog's stall time and the wait for the first reply for a new flow in this network (shorter
+// where flows freeze; the short first-reply wait only for TLS, whose server answers the ClientHello at once).
+func (s *Selector) Timing(nid string, tlsFirst bool) (stall, firstReply time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.Policy
+	if !s.troubledLocked(nid) {
+		return p.Stall, p.FirstReply
+	}
+	if tlsFirst {
+		return p.StallFast, p.FirstReplyFast
+	}
+	return p.StallFast, p.FirstReply
+}
+
+// SetDirectDown marks every direct path in the network as broken (keeping the first time it was marked) until a
+// check at recheck.
+func (s *Selector) SetDirectDown(nid string, recheck time.Time, why string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.net(nid)
+	if n.DirectDown == 0 {
+		n.DirectDown = now()
+	}
+	n.DirectRecheck = float64(recheck.UnixNano()) / 1e9
+	n.DirectWhy = why
+}
+
+func (s *Selector) ClearDirectDown(nid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.net(nid)
+	n.DirectDown, n.DirectRecheck, n.DirectWhy = 0, 0, ""
+	n.DirectOK = now()
+}
+
+// DirectChecked: direct paths were found working in the network, or are marked broken there.
+func (s *Selector) DirectChecked(nid string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.net(nid)
+	return n.DirectDown != 0 || n.DirectOK != 0
+}
+
+// DirectDown: whether direct paths are marked broken in the network, since when, and when to check again.
+func (s *Selector) DirectDown(nid string) (down bool, since, recheck time.Time, why string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.net(nid)
+	if n.DirectDown == 0 {
+		return false, time.Time{}, time.Time{}, ""
+	}
+	return true, unix(n.DirectDown), unix(n.DirectRecheck), n.DirectWhy
+}
+
+func unix(f float64) time.Time { return time.Unix(0, int64(f*1e9)) }
 
 func (s *Selector) thresholdLocked(nid string) bool {
 	since := now() - s.Policy.FreezeFlagWindow.Seconds()
@@ -281,6 +378,8 @@ func (s *Selector) tiersLocked(nid string, exclude map[string]bool) [3][]string 
 	}
 	var t [3][]sc
 	flagged := s.thresholdLocked(nid)
+	nn := s.net(nid)
+	directDown := nn.DirectDown != 0 || nn.DirectOK == 0 // broken, or not checked here yet
 	tn := now()
 	for _, id := range s.order {
 		v := s.variants[id]
@@ -296,7 +395,7 @@ func (s *Selector) tiersLocked(nid string, exclude map[string]bool) [3][]string 
 		x *= 1 / (1 + lat/0.5)
 		tier := 0
 		switch {
-		case a.CoolUntil > tn:
+		case a.CoolUntil > tn, directDown && v.Has("direct-foreign"):
 			tier = 2
 		case (flagged && v.Has("direct-foreign")) || s.frozeRecentlyLocked(nid, id):
 			tier = 1
@@ -378,11 +477,12 @@ type Row struct {
 }
 
 type Snapshot struct {
-	Network   string   `json:"network"`
-	Label     string   `json:"label"`
-	Threshold bool     `json:"threshold_network"`
-	Freezes   []Freeze `json:"freezes"`
-	Variants  []Row    `json:"variants"`
+	Network    string   `json:"network"`
+	Label      string   `json:"label"`
+	Threshold  bool     `json:"threshold_network"`
+	DirectDown bool     `json:"direct_down"`
+	Freezes    []Freeze `json:"freezes"`
+	Variants   []Row    `json:"variants"`
 }
 
 func (s *Selector) Snapshot(nid string) Snapshot {
@@ -421,7 +521,7 @@ func (s *Selector) Snapshot(nid string) Snapshot {
 	if rows == nil {
 		rows = []Row{}
 	}
-	return Snapshot{Network: nid, Label: n.Label, Threshold: s.thresholdLocked(nid), Freezes: fr, Variants: rows}
+	return Snapshot{Network: nid, Label: n.Label, Threshold: s.thresholdLocked(nid), DirectDown: n.DirectDown != 0, Freezes: fr, Variants: rows}
 }
 
 // ---- Beta sampling via two Gamma draws (Marsaglia-Tsang).

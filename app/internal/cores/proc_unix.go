@@ -12,7 +12,6 @@ import (
 	"tunnelapp/internal/sysbin"
 )
 
-
 func stopProcess(cmd *exec.Cmd) { cmd.Process.Signal(syscall.SIGTERM) }
 
 // bindToUs: nothing on unix; KillStale covers a parent that died without cleanup.

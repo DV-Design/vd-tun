@@ -36,16 +36,17 @@ import (
 	"tunnelapp/internal/i18n"
 	"tunnelapp/internal/profile"
 	"tunnelapp/internal/sysbin"
+	"tunnelapp/internal/version"
 )
 
 //go:embed tactics.pub
 var embeddedPub []byte
 
 type prefs struct {
-	Mode        string `json:"mode"`
-	OnMode      string `json:"on_mode"` // what "Connect" turns on: proxy (default) or tun
-	AllowDirect bool   `json:"allow_direct"`
-	Lang        string `json:"lang"` // auto / en / ru
+	Mode   string `json:"mode"`
+	OnMode string `json:"on_mode"`          // what "Connect" turns on: proxy (default) or tun
+	Direct string `json:"direct,omitempty"` // "off": never use direct paths; otherwise automatic
+	Lang   string `json:"lang"`             // auto / en / ru
 }
 
 var (
@@ -109,7 +110,10 @@ func savePrefs() {
 	p := loadPrefs()
 	p.Lang = langPref
 	if x, _ := cur(); x != nil {
-		p.Mode, p.AllowDirect = x.Mode(), x.AllowDirect()
+		p.Mode, p.Direct = x.Mode(), "auto"
+		if !x.AllowDirect() {
+			p.Direct = "off"
+		}
 		if p.Mode != app.ModeOff {
 			p.OnMode = p.Mode
 		}
@@ -168,9 +172,10 @@ func start() {
 	defer starting.Store(false)
 	p := loadPrefs()
 	x, err := app.New(app.Config{Bundle: bundleBeside(), PubKey: pubKey(), Listen: "127.0.0.1:1080",
-		Status: "127.0.0.1:9091", StateDir: dir, BasePort: 42000, AllowDirect: p.AllowDirect,
+		Status: "127.0.0.1:9091", StateDir: dir, BasePort: 42000, AllowDirect: p.Direct != "off",
 		SingBox: cores["sing-box"], Xray: cores["xray"]})
 	if err == nil {
+		setHelper(x)
 		x.SetLang(i18n.Lang())
 		if err = x.Start(); err != nil {
 			x.Stop()
@@ -180,6 +185,9 @@ func start() {
 	if err == nil && p.Mode != app.ModeOff {
 		if e := x.SetMode(p.Mode); e != nil {
 			log.Printf("mode %s: %v", p.Mode, e)
+			if p.Mode == app.ModeTUN { // e.g. the Mac helper needs renewing: stay connected through the proxy
+				x.SetMode(app.ModeProxy)
+			}
 		}
 	}
 	if err != nil {
@@ -287,16 +295,21 @@ func language(l string) {
 var relabel func() // the tray menu texts, set in onReady
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--tun-helper" { // macOS: the root helper started by launchd
+		runHelper(os.Args[2:])
+		return
+	}
 	dir = stateDir()
 	os.MkdirAll(dir, 0o700)
 	langPref = loadPrefs().Lang
 	i18n.Set(langPref)
-	link, restarted := "", false
+	link, restarted, updated := "", false, false
 	for _, arg := range os.Args[1:] {
 		if strings.HasPrefix(strings.ToLower(arg), "vdtun:") {
 			link = arg
 		}
-		restarted = restarted || arg == elevatedFlag
+		restarted = restarted || arg == elevatedFlag || arg == updatedFlag
+		updated = updated || arg == updatedFlag
 	}
 	ln, other := uiListen(link, restarted)
 	if other {
@@ -314,6 +327,11 @@ func main() {
 		cores = c
 	}
 	registerLinks()
+	if updated {
+		log.Printf("updated to %s", version.Version)
+		go cleanupUpdate()
+	}
+	go updateLoop()
 	if ln != nil {
 		go http.Serve(ln, uiHandler())
 	}

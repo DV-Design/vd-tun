@@ -1,22 +1,70 @@
 package main
 
-import (
-	"os"
-	"path/filepath"
+// macOS: the window is the app's own (an NSWindow with a WKWebView on the local page), not a browser. While it is
+// open VD-TUN shows in the Dock and the app switcher with a menu bar (Edit for Cmd+C/Cmd+V); closing it leaves
+// VD-TUN in the menu bar, as on Windows the tray. vdtun:// links arrive as Apple Events.
 
-	"tunnelapp/internal/sysbin"
+/*
+#cgo CFLAGS: -x objective-c -fobjc-arc
+#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#include <stdlib.h>
+void vdShow(const char *url, const char *quit, const char *hide, const char *edit, const char *win);
+int vdHasWindow(void);
+void vdHide(void);
+void vdInstallURLHandler(void);
+*/
+import "C"
+
+import (
+	"strings"
+	"unsafe"
+
+	"tunnelapp/internal/i18n"
 )
 
-// openWindow: an app window of Chrome or Edge when one is installed (no tabs, its own profile folder),
-// otherwise a tab in the default browser.
-func openWindow(u string) {
-	for _, b := range []string{"/Applications/Google Chrome.app", "/Applications/Microsoft Edge.app"} {
-		if _, err := os.Stat(b); err == nil {
-			if sysbin.Command("open", "-na", b, "--args", "--app="+u, "--user-data-dir="+filepath.Join(dir, "window"),
-				"--window-size=460,760", "--no-first-run", "--no-default-browser-check").Run() == nil {
-				return
-			}
-		}
+func cstr(s string) *C.char { return C.CString(s) }
+
+func nativeShow(u string) {
+	cs := []*C.char{cstr(u), cstr(i18n.T("quit")), cstr(i18n.T("mac_hide")), cstr(i18n.T("mac_edit")),
+		cstr(i18n.T("mac_window"))}
+	C.vdShow(cs[0], cs[1], cs[2], cs[3], cs[4]) // copies the strings before it returns
+	for _, c := range cs {
+		C.free(unsafe.Pointer(c))
 	}
-	sysbin.Command("open", u).Start()
+}
+
+func openWindow(u string) { nativeShow(u) }
+
+// raiseWindow: the window was made before (maybe closed to the menu bar): show it again.
+func raiseWindow() bool {
+	if C.vdHasWindow() == 0 {
+		return false
+	}
+	nativeShow("")
+	return true
+}
+
+func closeAppWindow() { C.vdHide() }
+func watchMinimize()  {}
+
+// registerLinks: the scheme itself is declared in Info.plist; here the running app takes the Apple Event.
+func registerLinks() { C.vdInstallURLHandler() }
+
+//export goWindowQuit
+func goWindowQuit() { go shutdown() }
+
+//export goOpenURL
+func goOpenURL(u *C.char) {
+	link := C.GoString(u)
+	if !strings.HasPrefix(strings.ToLower(link), "vdtun:") {
+		return
+	}
+	go func() {
+		showWindow()
+		opMu.Lock()
+		defer opMu.Unlock()
+		if _, err := importLink(link); err != nil {
+			setMsg(err.Error())
+		}
+	}()
 }

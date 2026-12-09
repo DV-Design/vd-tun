@@ -38,6 +38,8 @@ type Front struct {
 	Total   atomic.Int64
 	Failed  atomic.Int64
 	Freezes atomic.Int64
+	Down    atomic.Int64 // bytes to the apps and from them, through the paths
+	Up      atomic.Int64
 }
 
 func (f *Front) Serve(ln net.Listener) error {
@@ -352,8 +354,8 @@ type win struct {
 
 // racer: one contender. An error after the race was decided is reported as context.Canceled, so a loser that
 // was closed by us is not counted as a failure of its path.
-func (f *Front) racer(ctx context.Context, vid string, port int, t *target, first []byte, delay time.Duration) (*win, error) {
-	w, err := f.contend(ctx, port, t, first, delay)
+func (f *Front) racer(ctx context.Context, vid string, port int, t *target, first []byte, delay, wait time.Duration) (*win, error) {
+	w, err := f.contend(ctx, port, t, first, delay, wait)
 	if w != nil {
 		w.vid = vid
 	}
@@ -363,7 +365,7 @@ func (f *Front) racer(ctx context.Context, vid string, port int, t *target, firs
 	return w, err
 }
 
-func (f *Front) contend(ctx context.Context, port int, t *target, first []byte, delay time.Duration) (*win, error) {
+func (f *Front) contend(ctx context.Context, port int, t *target, first []byte, delay, wait time.Duration) (*win, error) {
 	select {
 	case <-time.After(delay):
 	case <-ctx.Done():
@@ -382,7 +384,7 @@ func (f *Front) contend(ctx context.Context, port int, t *target, first []byte, 
 			return nil, err
 		}
 	}
-	c.SetReadDeadline(time.Now().Add(f.Sel.P().FirstReply))
+	c.SetReadDeadline(time.Now().Add(wait))
 	buf := make([]byte, 65536)
 	n, err := c.Read(buf)
 	if n == 0 {
@@ -407,6 +409,7 @@ func (f *Front) race(t *target, first []byte) *win {
 	if !replayable(first) {
 		k = 1
 	}
+	_, wait := f.Sel.Timing(nid, len(first) > 0 && first[0] == 0x16)
 	tried := map[string]bool{}
 	attempts := 0
 	for attempts < p.MaxAttempts {
@@ -430,7 +433,7 @@ func (f *Front) race(t *target, first []byte) *win {
 			tried[vid] = true
 			v := f.Sel.Variant(vid)
 			go func(i int, vid string, port int) {
-				w, err := f.racer(ctx, vid, port, t, first, time.Duration(i)*p.Stagger)
+				w, err := f.racer(ctx, vid, port, t, first, time.Duration(i)*p.Stagger, wait)
 				ch <- res{w, vid, err}
 			}(i, vid, v.Port)
 		}
@@ -523,6 +526,9 @@ func (r *tlsRecords) midRecord() bool {
 	return (r.isTLS == -1 && len(r.pre) > 0 && r.pre[0] >= 0x14 && r.pre[0] <= 0x17) || (r.isTLS == 1 && (r.rem > 0 || (len(r.hdr) > 0 && len(r.hdr) < 5)))
 }
 
+// SleepGap: a pause between two half-second ticks longer than this means the computer was asleep.
+var SleepGap = 3 * time.Second
+
 func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 	w := f.race(t, first)
 	if w == nil {
@@ -530,7 +536,9 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 		f.Emit(Event{"ev": "conn_failed", "port": t.port})
 		return
 	}
+	f.Up.Add(int64(len(first))) // the first flight went with the race
 	nid := f.NetID()
+	stallAfter, _ := f.Sel.Timing(nid, false)
 	up := w.conn
 	defer up.Close()
 	var mu sync.Mutex
@@ -544,6 +552,7 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 		down += int64(len(d))
 		last = time.Now()
 		mu.Unlock()
+		f.Down.Add(int64(len(d)))
 	}
 	onDown(w.chunk)
 	if _, err := c.Write(w.chunk); err != nil {
@@ -551,7 +560,7 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 	}
 	done := make(chan struct{}, 2)
 	go func() { // app -> path
-		io.Copy(up, app)
+		io.Copy(counted{up, &f.Up}, app)
 		if tc, ok := up.(*net.TCPConn); ok {
 			tc.CloseWrite()
 		}
@@ -579,6 +588,7 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 	}()
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
+	lastTick := time.Now()
 	for {
 		select {
 		case <-done:
@@ -590,18 +600,44 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 			return
 		case <-tick.C:
 			mu.Lock()
-			stalled := rec.midRecord() && time.Since(last) >= f.Sel.P().Stall
+			if time.Since(lastTick) > SleepGap {
+				// the computer slept (or we were not scheduled): the silence was not the path's fault
+				last = time.Now()
+			}
+			lastTick = time.Now()
+			stalled := rec.midRecord() && time.Since(last) >= stallAfter
 			b, n := down, rec.records
 			mu.Unlock()
 			if stalled {
 				age := time.Since(start)
 				f.Freezes.Add(1)
-				f.Sel.Freeze(nid, w.vid, b, n, age)
+				burst := f.Sel.Freeze(nid, w.vid, b, n, age)
 				f.Emit(Event{"ev": "freeze", "v": w.vid, "port": t.port, "bytes": b, "records": n,
-					"age_s": age.Round(100 * time.Millisecond).Seconds()})
+					"age_s": age.Round(100 * time.Millisecond).Seconds(), "burst": burst})
 				f.Log(fmt.Sprintf("freeze on %s: %d B, %d TLS records, %.1fs; closing flow", w.vid, b, n, age.Seconds()))
+				if burst {
+					f.Log(fmt.Sprintf("freezes in a burst on %s: putting it aside in this network", w.vid))
+				}
+				// a reset, not a clean end: the app must see an error and ask again, never take a cut-off reply
+				// for a whole one
+				if tc, ok := c.(*net.TCPConn); ok {
+					tc.SetLinger(0)
+				}
+				c.Close() // now, before closing the path makes the other direction end the app's side cleanly
 				return
 			}
 		}
 	}
+}
+
+// counted adds what passes through a writer to n.
+type counted struct {
+	w io.Writer
+	n *atomic.Int64
+}
+
+func (c counted) Write(p []byte) (int, error) {
+	k, err := c.w.Write(p)
+	c.n.Add(int64(k))
+	return k, err
 }

@@ -5,8 +5,8 @@
     <string name="disconnect">Отключить</string>
     <string name="paste_link">Вставить ссылку профиля</string>
     <string name="update_profile">Обновить профиль</string>
-    <string name="direct">Прямые пути в Италию</string>
-    <string name="direct_tip">Быстрее, но работает не у всех провайдеров. Если после включения интернет пропал или стал медленным — выключите. Если трафик не пойдёт, приложение выключит это само.</string>
+    <string name="direct">Прямой путь в Италию, автоматически</string>
+    <string name="direct_tip">VD-TUN проверяет прямой путь в каждой сети: где он работает, трафик идёт напрямую в Италию (быстрее), где замерзает или пропадает — через Россию. Выключите, чтобы всегда ходить через Россию.</string>
     <string name="no_profile">Профиль не добавлен</string>
     <string name="no_profile_how">Скопируйте ссылку профиля и нажмите «Вставить ссылку профиля» — или откройте ссылку на этом телефоне.</string>
     <string name="off">Выключено</string>
@@ -24,9 +24,8 @@
     <string name="notif_on">VD-TUN включён</string>
     <string name="vpn_denied">Разрешение на VPN не дано</string>
     <string name="direct_badge">быстрее</string>
-    <string name="direct_checking">Проверяю прямые пути…</string>
-    <string name="direct_ok">Прямые пути работают</string>
-    <string name="direct_auto_off">Выключено автоматически: в этой сети прямые пути не работают. Трафик снова идёт через вход в РФ.</string>
+    <string name="direct_checking">Проверяю прямой путь в этой сети…</string>
+    <string name="direct_ok">Работает в этой сети: трафик идёт напрямую в Италию</string>
     <string name="connected">Подключено</string>
     <string name="connecting">Подключение…</string>
     <string name="tap_connect">Нажмите, чтобы подключиться</string>
@@ -40,4 +39,13 @@
     <string name="paths_line">%1$s · путей: %2$d</string>
     <string name="session">Сеанс %1$s</string>
     <string name="no_profile_button">Сначала добавьте профиль</string>
+    <string name="direct_down">Не работает в этой сети: трафик идёт через Россию. VD-TUN проверит снова позже.</string>
+    <string name="direct_off">Выключено: трафик всегда идёт через Россию</string>
+    <string name="upd_available">Доступно обновление: версия %1$s</string>
+    <string name="upd_button">Обновить приложение</string>
+    <string name="upd_downloading">Загрузка обновления… %1$d%%</string>
+    <string name="upd_installing">Установка обновления…</string>
+    <string name="upd_failed">Не удалось обновить: %1$s</string>
+    <string name="upd_allow">Разрешите VD-TUN устанавливать приложения и нажмите «Обновить» ещё раз</string>
+    <string name="upd_cancelled">установка отменена</string>
 </resources>

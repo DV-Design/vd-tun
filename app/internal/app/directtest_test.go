@@ -8,12 +8,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // socks5: a minimal no-auth SOCKS5 CONNECT server that dials the requested address.
-func socks5(t *testing.T) int {
+func socks5(t *testing.T) int { return socksLimit(t, nil) }
+
+// socksLimit: the same; with limit set, at most *limit bytes go back to the client, then the flow stops
+// (a DPI freeze). The limit can be changed while it runs (a path that starts freezing).
+func socksLimit(t *testing.T, limit *atomic.Int64) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -58,7 +63,12 @@ func socks5(t *testing.T) int {
 				defer up.Close()
 				c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
 				go func() { io.Copy(up, c); up.Close() }()
-				io.Copy(c, up)
+				if limit == nil || limit.Load() <= 0 {
+					io.Copy(c, up)
+					return
+				}
+				io.CopyN(c, up, limit.Load())
+				time.Sleep(30 * time.Second) // frozen: nothing more comes
 			}(c)
 		}
 	}()

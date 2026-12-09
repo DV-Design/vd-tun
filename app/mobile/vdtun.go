@@ -6,6 +6,7 @@
 package vdtun
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -14,12 +15,17 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"tunnelapp/internal/app"
 	"tunnelapp/internal/bundle"
 	"tunnelapp/internal/mobiletun"
 	"tunnelapp/internal/netid"
+	"tunnelapp/internal/profile"
 	"tunnelapp/internal/sysproxy"
+	"tunnelapp/internal/update"
+	"tunnelapp/internal/version"
 )
 
 //go:embed tactics.pub
@@ -191,7 +197,7 @@ func Status() string {
 		s := x.Status()
 		out["profile"], out["user"], out["notice"] = pst, user, notice
 		out["healthy"], out["network"] = x.HealthyPaths(), x.NetLabel()
-		out["allow_direct"] = x.AllowDirect()
+		out["allow_direct"], out["direct_state"] = x.AllowDirect(), x.DirectState()
 		out["front"] = s["front"]
 		// direct paths to the exit: how many are allowed and how long ago the freshest one worked (-1: never);
 		// the screen switches the option back off when none works after the user turned it on
@@ -217,4 +223,96 @@ func Status() string {
 	}
 	b, _ := json.Marshal(out)
 	return string(b)
+}
+
+// ---- app updates (internal/update): the screen checks, then downloads; Android installs the APK
+
+var updMu sync.Mutex
+var updLatest *update.Info
+var updDone, updTotal atomic.Int64
+
+func updSources() []update.Source {
+	mu.Lock()
+	x, d := a, dir
+	mu.Unlock()
+	pk, err := bundle.ParsePublicKey(pub)
+	if err != nil {
+		return nil
+	}
+	var links []profile.Link
+	if x != nil {
+		links = x.UpdateLinks()
+	} else if s, err := profile.Load(d); err == nil && s != nil {
+		links = []profile.Link{s.Link}
+	}
+	// the app itself is outside the VPN (addDisallowedApplication): direct first, then the local proxy if up
+	proxies := []*url.URL{nil}
+	if x != nil {
+		self, _ := url.Parse("socks5h://" + listen)
+		proxies = append(proxies, self)
+	}
+	var out []update.Source
+	for _, l := range links {
+		out = append(out, update.Source{Link: l, PubKey: pk, Proxies: proxies})
+	}
+	return out
+}
+
+// Version of this build.
+func Version() string { return version.Version }
+
+// CheckUpdate: the newer version on the profile's server, or "" (none, or no answer). Blocks: not on the UI thread.
+func CheckUpdate() string {
+	for _, s := range updSources() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		in, err := s.Check(ctx)
+		cancel()
+		if err != nil {
+			log.Printf("update check: %v", err)
+			continue
+		}
+		updMu.Lock()
+		defer updMu.Unlock()
+		if !update.Newer(in.Version, version.Version) {
+			updLatest = nil
+			return ""
+		}
+		updLatest = in
+		log.Printf("update: %s available (this is %s)", in.Version, version.Version)
+		return in.Version
+	}
+	return ""
+}
+
+// DownloadUpdate writes the checked APK to dst; "" on success, else the reason. Blocks.
+func DownloadUpdate(dst string) string {
+	updMu.Lock()
+	in := updLatest
+	updMu.Unlock()
+	if in == nil {
+		return "no update"
+	}
+	updDone.Store(0)
+	updTotal.Store(in.Files[update.Android].Size)
+	var err error = errors.New("no profile server")
+	for _, s := range updSources() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+		err = s.Download(ctx, in, update.Android, dst, func(d, t int64) { updDone.Store(d); updTotal.Store(t) })
+		cancel()
+		if err == nil {
+			log.Printf("update: %s downloaded and verified", in.Version)
+			return ""
+		}
+	}
+	log.Printf("update: %v", err)
+	return err.Error()
+}
+
+// UpdateProgress in percent while downloading.
+func UpdateProgress() int {
+	t := updTotal.Load()
+	if t <= 0 {
+		return 0
+	}
+	return int(updDone.Load() * 100 / t)
 }

@@ -103,6 +103,7 @@ func (a *App) StartDirectTest() bool {
 		if r == nil {
 			return
 		}
+		a.applyTestToGuard(r)
 		a.dt.mu.Lock()
 		a.dt.reports[r.Network] = r
 		b, _ := json.MarshalIndent(a.dt.reports, "", " ")
@@ -218,15 +219,21 @@ func verdict(r *DirectReport, froze int) string {
 	}
 }
 
-// measurePath downloads DirectTestURL through the variant's local SOCKS port.
+// measurePath downloads DirectTestURL (1 MB) through the variant's local SOCKS port.
 func measurePath(ctx context.Context, id string, port int) PathResult {
+	return measure(ctx, id, port, DirectTestURL, directTestSize)
+}
+
+// measure downloads size bytes from u through the variant's local SOCKS port, telling a freeze (data stops
+// coming) from no connection at all.
+func measure(ctx context.Context, id string, port int, u string, size int64) PathResult {
 	res := PathResult{ID: id}
 	proxy, _ := url.Parse(fmt.Sprintf("socks5h://127.0.0.1:%d", port))
 	tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second}
 	defer tr.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(ctx, directTimeout)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", DirectTestURL, nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
 	t0 := time.Now()
 	resp, err := (&http.Client{Transport: tr}).Do(req)
 	if err != nil {
@@ -260,7 +267,7 @@ func measurePath(ctx context.Context, id string, port int) PathResult {
 		select {
 		case err := <-done:
 			res.Bytes = got.Load()
-			res.OK = err == io.EOF && res.Bytes >= directTestSize
+			res.OK = err == io.EOF && res.Bytes >= size
 			if !res.OK {
 				res.Froze = res.Bytes > 0 && ctx.Err() != nil
 				if err != io.EOF {

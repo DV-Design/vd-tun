@@ -11,10 +11,17 @@ Desktop (macOS, Windows) and Android.
 - **Profiles.** A profile is added from a link (`vdtun://add?u=https://…/vdtun.json`) and refreshed by itself
   (ETag). It is checked against the Ed25519 public key in `app/mobile/tactics.pub` and
   `app/cmd/*/tactics.pub`, so to use your own servers, replace that key with yours.
-- **Android:** a VpnService with a round connect button, traffic (speed and totals for the session),
-  and a "direct paths" option that turns itself off when direct paths do not work in the network.
+- **Direct paths, automatically.** In each network the app checks whether the direct path to the exit works
+  and uses it where it does; where it freezes or breaks, traffic goes through the entry server. A switch turns
+  direct paths off entirely.
+- **Android:** a VpnService with a round connect button and traffic (speed and totals for the session).
 - **Desktop:** a tray app with three modes: system proxy, whole computer (TUN), or configured apps only
   (SOCKS5/HTTP on 127.0.0.1:1080).
+  On macOS whole-computer mode uses a small root helper (`--tun-helper`, a LaunchDaemon) installed once
+  after the administrator password; the app itself never runs as root.
+- **Updates.** Each platform updates itself from the profile's server: a manifest signed with the profile key
+  (version, size and SHA-256 of every package) is fetched over the same pinned connection, and a package is
+  installed only if the signature, version and hash match (`app/internal/update`).
 
 ## Layout
 
@@ -25,6 +32,8 @@ Desktop (macOS, Windows) and Android.
 | `app/internal/front` | local SOCKS5 + HTTP proxy, racing paths, freeze detection |
 | `app/internal/mobiletun` | Android network stack on the TUN descriptor (gVisor), DNS, traffic counters |
 | `app/internal/bundle`, `profile` | signed profiles, profile links |
+| `app/internal/update`, `version` | self-update: signed manifest, verified download; the app version |
+| `app/internal/tunhelper` | macOS root helper for whole-computer mode (Unix socket, one user) |
 | `app/mobile` | Go library for Android (gomobile) |
 | `app/cmd/tunnelgui` | desktop app with tray and window |
 | `app/cmd/tunnelapp` | headless controller |

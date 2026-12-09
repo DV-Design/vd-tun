@@ -33,6 +33,7 @@ import (
 	"tunnelapp/internal/app"
 	"tunnelapp/internal/bundle"
 	"tunnelapp/internal/i18n"
+	"tunnelapp/internal/version"
 )
 
 //go:embed ui.html
@@ -199,6 +200,9 @@ func uiHandler() http.Handler {
 			if x, _ := cur(); x != nil {
 				go x.RefreshNow()
 			}
+			go checkUpdate()
+		case "appupdate":
+			go runUpdate()
 		case "restart":
 			go restart()
 		case "elevate": // for whole-computer mode: the new copy starts in it (connected) or with it chosen
@@ -209,11 +213,19 @@ func uiHandler() http.Handler {
 				p.Mode = app.ModeTUN
 			}
 			writePrefs(p)
-			if err := elevate(); err != nil { // the user said no to the Windows prompt
+			restart, err := elevate()
+			switch {
+			case err != nil: // the user said no to the prompt
 				writePrefs(before)
 				out = map[string]interface{}{"error": err.Error()}
-			} else {
+				setMsg(err.Error())
+			case restart: // Windows: the new copy takes over
 				go func() { time.Sleep(200 * time.Millisecond); shutdown() }() // quitting does not touch prefs.json
+			default: // macOS: the helper is there now; switch at once if connected
+				setMsg("")
+				if x, _ := cur(); x != nil && x.Mode() != app.ModeOff {
+					connect(true)
+				}
 			}
 		case "folder":
 			openThing(dir)
@@ -279,7 +291,9 @@ var uiKeys = []string{"connected", "disconnected", "connect", "disconnect", "add
 	"add", "adding", "settings", "mode", "mode_proxy", "mode_proxy_tip", "mode_tun", "mode_tun_tip", "direct",
 	"direct_tip", "language", "lang_auto", "update_profile", "change_profile", "open_folder", "retry", "quit",
 	"close_hint", "close_hint_mac", "quit_confirm", "profile", "run_admin", "tun_short", "dt_title", "dt_about", "dt_button",
-	"dt_again", "dt_enable", "dt_disable"}
+	"dt_again", "download", "upload", "total", "session"}
+
+var connAt atomic.Int64 // when the current session started (unix seconds), 0: not connected
 
 func uiStatus() map[string]interface{} {
 	t := map[string]string{}
@@ -287,7 +301,7 @@ func uiStatus() map[string]interface{} {
 		t[k] = i18n.T(k)
 	}
 	p := loadPrefs()
-	s := map[string]interface{}{"t": t, "gen": winGen.Load(), "os": runtime.GOOS, "lang": langPref, "lang_ui": i18n.Lang(),
+	s := map[string]interface{}{"t": t, "gen": winGen.Load(), "os": runtime.GOOS, "version": i18n.T("version", version.Version), "lang": langPref, "lang_ui": i18n.Lang(),
 		"on_mode": onMode(p), "info": curInfo(), "msg": msg()}
 	x, err := cur()
 	if x == nil {
@@ -327,23 +341,46 @@ func uiStatus() map[string]interface{} {
 	}
 	s["running"] = true
 	s["connected"] = connected
+	// traffic through the tunnel, as on Android: totals here, speeds from the change between two polls
+	s["down"], s["up"] = x.Front.Down.Load(), x.Front.Up.Load()
+	if connected {
+		connAt.CompareAndSwap(0, time.Now().Unix())
+		s["session_s"] = time.Now().Unix() - connAt.Load()
+	} else {
+		connAt.Store(0)
+	}
 	s["state"], s["title"], s["sub"] = state, title, sub
 	s["user"], s["notice"] = user, notice
 	s["can_tun"] = canTUN
 	if !canTUN {
 		s["tun_why"] = i18n.T(why)
-		s["can_elevate"] = why == "need_admin" && canElevate
+		s["upd"] = updStatus()
+		s["can_elevate"] = canElevate && (why == "need_admin" || why == "need_helper" || why == "update_helper")
+		if why == "need_helper" || why == "update_helper" {
+			s["elevate_text"] = i18n.T("helper_button")
+		}
 	}
 	s["direct"] = x.AllowDirect()
 	s["dt"] = directTestStatus(x)
 	return s
 }
 
-// directTestStatus: the direct test's progress or its last result in this network, as text for the window, plus
-// the suggested action ("enable" / "disable" / "").
+// directTestStatus: the state of the direct path in this network (auto mode), and the speed test's progress or its
+// last result here, as text for the window.
 func directTestStatus(x *app.App) map[string]interface{} {
 	running, done, total, r := x.DirectTestState()
 	out := map[string]interface{}{"running": running, "tested": r != nil}
+	st := x.DirectState()
+	out["state"] = st
+	switch st {
+	case "ok":
+		out["state_text"] = i18n.T("ds_ok")
+	case "down":
+		_, since, recheck, _ := x.Sel.DirectDown(x.NetID())
+		out["state_text"] = i18n.T("ds_down", since.Format("15:04"), recheck.Format("15:04"))
+	default:
+		out["state_text"] = i18n.T("ds_" + st)
+	}
 	if running {
 		out["text"] = i18n.T("dt_running", done, total)
 		return out
@@ -375,14 +412,6 @@ func directTestStatus(x *app.App) map[string]interface{} {
 	}
 	out["verdict"] = r.Verdict
 	out["good"] = good
-	on := x.AllowDirect()
-	switch {
-	case good && !on:
-		out["action"] = "enable"
-	case !good && on && r.Verdict != app.DirectNone:
-		out["action"] = "disable"
-		out["text"] = out["text"].(string) + " " + i18n.T("dt_on_bad")
-	}
 	t := time.Unix(r.At, 0)
 	when := t.Format("02.01 15:04")
 	if y, m, d := time.Now().Date(); t.Year() == y && t.Month() == m && t.Day() == d {

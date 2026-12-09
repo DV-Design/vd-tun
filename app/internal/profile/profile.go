@@ -113,6 +113,19 @@ func (l Link) tlsConfig() *tls.Config {
 	return c
 }
 
+// HTTPClient talks to the profile server (its pin, if any), through proxy (socks5h://...) when given. No overall
+// timeout: callers bound requests with a context (an app update is tens of megabytes).
+func (l Link) HTTPClient(proxy *url.URL) *http.Client {
+	tr := &http.Transport{TLSClientConfig: l.tlsConfig(), DisableKeepAlives: true,
+		DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext, TLSHandshakeTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second}
+	if proxy != nil {
+		tr.Proxy = http.ProxyURL(proxy)
+	}
+	return &http.Client{Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 // ErrNotModified: the server says the profile has not changed since etag.
 var ErrNotModified = errors.New("profile not modified")
 

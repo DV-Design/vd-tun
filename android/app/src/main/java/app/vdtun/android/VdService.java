@@ -40,78 +40,16 @@ public class VdService extends VpnService {
     static volatile String error = "";
     private static boolean inited;
 
-    // Direct paths to Italy are faster but some providers break them. After the user turns them on (and after
-    // each connect or network change with them on) we watch: if no direct path works within TRIAL_FAIL_S, or
-    // connections keep freezing, or the network is flagged for freezing direct traffic, the option goes back off.
-    static final String DIRECT_NONE = "", DIRECT_CHECKING = "checking", DIRECT_OK = "ok", DIRECT_AUTO_OFF = "auto_off";
-    static volatile String directNote = DIRECT_NONE;
-    private static final int TRIAL_FAIL_S = 35, TRIAL_OK_S = 60, TRIAL_MAX_FREEZES = 2;
-    private static long trialStart;      // elapsedRealtime of the trial start, 0: no trial
-    private static long trialFreezes;    // front freezes counter at the trial start
-    private static boolean trialSawOK;
-    private static String trialNet = "";
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable watchDirect = new Runnable() {
-        @Override
-        public void run() {
-            checkDirect(VdService.this);
-            if (ON.equals(state) || STARTING.equals(state)) main.postDelayed(this, 2000);
-        }
-    };
+    // The direct path to Italy: automatic unless the user switched it off. The core checks it in each network and
+    // uses it only where it works (and drops it when it breaks); the screen shows the core's direct_state.
+    static boolean directAuto(Context c) {
+        return prefs(c).getBoolean("direct_auto", true);
+    }
 
-    /** The user flipped the option (from the screen). */
+    /** The user flipped the switch (from the screen). */
     static synchronized void setDirect(Context c, boolean on) {
-        prefs(c).edit().putBoolean("allow_direct", on).apply();
+        prefs(c).edit().putBoolean("direct_auto", on).apply();
         Vdtun.setAllowDirect(on);
-        if (on && ON.equals(state)) beginTrial();
-        else if (!on) {
-            trialStart = 0;
-            directNote = DIRECT_NONE;
-        }
-    }
-
-    private static synchronized void beginTrial() {
-        trialStart = SystemClock.elapsedRealtime();
-        trialFreezes = -1;
-        trialSawOK = false;
-        directNote = DIRECT_CHECKING;
-    }
-
-    private static synchronized void checkDirect(Context c) {
-        if (!ON.equals(state) || !prefs(c).getBoolean("allow_direct", false)) return;
-        JSONObject s;
-        try {
-            s = new JSONObject(Vdtun.status());
-        } catch (Exception e) {
-            return;
-        }
-        if (!s.optBoolean("running")) return;
-        String net = s.optString("net_id");
-        if (!net.equals(trialNet)) {   // a new network: direct paths may behave differently here
-            trialNet = net;
-            beginTrial();
-        }
-        if (trialStart == 0) return;
-        long el = (SystemClock.elapsedRealtime() - trialStart) / 1000;
-        JSONObject fr = s.optJSONObject("front");
-        long fz = fr == null ? 0 : fr.optLong("freezes_closed");
-        if (trialFreezes < 0) trialFreezes = fz;
-        int age = s.optInt("direct_ok_age_s", -1);
-        if (age >= 0 && age <= el + 2) trialSawOK = true;
-        boolean fail = s.optBoolean("threshold_network")
-                || s.optInt("direct_paths") == 0
-                || fz - trialFreezes >= TRIAL_MAX_FREEZES
-                || (el >= TRIAL_FAIL_S && !trialSawOK);
-        if (fail) {
-            Log.w("VD-TUN", "direct paths turned off automatically after " + el + "s");
-            prefs(c).edit().putBoolean("allow_direct", false).apply();
-            Vdtun.setAllowDirect(false);
-            trialStart = 0;
-            directNote = DIRECT_AUTO_OFF;
-        } else if (trialSawOK && el >= TRIAL_OK_S) {
-            trialStart = 0;
-            directNote = DIRECT_OK;
-        }
     }
 
     private ConnectivityManager.NetworkCallback netCb;
@@ -175,7 +113,7 @@ public class VdService extends VpnService {
         Vdtun.setLang(lang());
         reportNow();
         watchNetwork();
-        String e = Vdtun.start(prefs(this).getBoolean("allow_direct", false));
+        String e = Vdtun.start(directAuto(this));
         if (!e.isEmpty()) {
             fail(e);
             return;
@@ -205,10 +143,6 @@ public class VdService extends VpnService {
             return;
         }
         state = ON;
-        trialNet = "";
-        if (prefs(this).getBoolean("allow_direct", false)) beginTrial();
-        main.removeCallbacks(watchDirect);
-        main.post(watchDirect);
     }
 
     private void fail(String e) {
@@ -269,7 +203,6 @@ public class VdService extends VpnService {
     }
 
     private void unwatch() {
-        main.removeCallbacks(watchDirect);
         if (netCb == null) return;
         try {
             getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netCb);

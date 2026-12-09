@@ -13,13 +13,17 @@ const elevatedFlag = "--restarted-as-admin"
 
 // elevate starts this program again with administrator rights (the Windows UAC prompt). The caller quits once
 // it started; if the user says no, nothing changes.
-func elevate() error {
+func elevate() (restart bool, err error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return false, err
 	}
 	verb, _ := windows.UTF16PtrFromString("runas")
 	file, _ := windows.UTF16PtrFromString(exe)
 	args, _ := windows.UTF16PtrFromString(elevatedFlag)
-	return windows.ShellExecute(0, verb, file, args, nil, windows.SW_SHOWNORMAL)
+	return true, windows.ShellExecute(0, verb, file, args, nil, windows.SW_SHOWNORMAL)
 }
+
+func runHelper(args []string) {}
+
+func setHelper(x interface{}) {}

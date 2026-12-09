@@ -5,8 +5,8 @@
     <string name="disconnect">Disconnect</string>
     <string name="paste_link">Paste profile link</string>
     <string name="update_profile">Update profile now</string>
-    <string name="direct">Direct paths to Italy</string>
-    <string name="direct_tip">Faster, but does not work with every provider. If the internet stops or slows down after turning it on, turn it off. If traffic does not get through, the app turns it off by itself.</string>
+    <string name="direct">Direct path to Italy, automatically</string>
+    <string name="direct_tip">VD-TUN checks the direct path in each network: where it works, traffic goes straight to Italy (faster), where it freezes or breaks, through Russia. Turn off to always go through Russia.</string>
     <string name="no_profile">No profile yet</string>
     <string name="no_profile_how">Copy your profile link, then tap “Paste profile link” — or open the link on this phone.</string>
     <string name="off">Off</string>
@@ -24,9 +24,8 @@
     <string name="notif_on">VD-TUN is on</string>
     <string name="vpn_denied">VPN permission was not given</string>
     <string name="direct_badge">faster</string>
-    <string name="direct_checking">Checking direct paths…</string>
-    <string name="direct_ok">Direct paths work</string>
-    <string name="direct_auto_off">Turned off automatically: direct paths do not work in this network. Traffic goes through the Russian entry again.</string>
+    <string name="direct_checking">Checking the direct path in this network…</string>
+    <string name="direct_ok">Works in this network: traffic goes straight to Italy</string>
     <string name="connected">Connected</string>
     <string name="connecting">Connecting…</string>
     <string name="tap_connect">Tap to connect</string>
@@ -40,4 +39,13 @@
     <string name="paths_line">%1$s · paths: %2$d</string>
     <string name="session">Session %1$s</string>
     <string name="no_profile_button">Add a profile first</string>
+    <string name="direct_down">Does not work in this network: traffic goes through Russia. VD-TUN will check again later.</string>
+    <string name="direct_off">Off: traffic always goes through Russia</string>
+    <string name="upd_available">Update available: version %1$s</string>
+    <string name="upd_button">Update app</string>
+    <string name="upd_downloading">Downloading the update… %1$d%%</string>
+    <string name="upd_installing">Installing the update…</string>
+    <string name="upd_failed">Could not update: %1$s</string>
+    <string name="upd_allow">Allow VD-TUN to install apps, then tap Update again</string>
+    <string name="upd_cancelled">installation cancelled</string>
 </resources>

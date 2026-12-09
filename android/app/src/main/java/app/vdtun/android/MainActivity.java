@@ -6,7 +6,9 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -20,6 +22,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -37,6 +40,10 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.Locale;
 
 import app.vdtun.vdtun.Vdtun;
@@ -64,6 +71,15 @@ public class MainActivity extends Activity {
     // speed from the difference of the totals between two refreshes
     private long lastUp = -1, lastDown = -1, lastAt;
     private double upRate, downRate;
+
+    // app update: the newer version on the profile's server ("" none), checked at most every 6 hours
+    private static final String INSTALL_STATUS = "app.vdtun.INSTALL_STATUS";
+    private static volatile String updVersion = "";
+    private static volatile long updCheckedAt;
+    private static volatile boolean updBusy;
+    private static volatile String updState = "";   // "", downloading, installing, or the error to show
+    private LinearLayout updCard;
+    private TextView updText, updBtn;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -119,6 +135,25 @@ public class MainActivity extends Activity {
         profName.setMaxWidth(px(170));
         header.addView(profName);
         col.addView(header);
+
+        // a newer version of the app: a card with the button, under the header
+        updCard = new LinearLayout(this);
+        updCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable ug = round(card, px(18));
+        ug.setStroke(px(2), 0xFF2563EB);
+        updCard.setBackground(ug);
+        updCard.setPadding(px(18), px(14), px(18), px(14));
+        updText = text(15, ink, true);
+        updCard.addView(updText);
+        updBtn = action(getString(R.string.upd_button));
+        updBtn.setTextColor(Color.WHITE);
+        updBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), round(0xFF2563EB, px(14)), null));
+        LinearLayout.LayoutParams ubl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(46));
+        ubl.topMargin = px(10);
+        updCard.addView(updBtn, ubl);
+        updBtn.setOnClickListener(v -> startUpdate());
+        updCard.setVisibility(View.GONE);
+        col.addView(updCard, matchWrap(px(6)));
 
         // the round button: a soft ring around a solid circle with the power sign
         FrameLayout btn = new FrameLayout(this);
@@ -203,7 +238,7 @@ public class MainActivity extends Activity {
         dl.addView(badge, bp);
         dh.addView(dl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         direct = new Switch(this);
-        direct.setChecked(VdService.prefs(this).getBoolean("allow_direct", false));
+        direct.setChecked(VdService.directAuto(this));
         tintSwitch(direct);
         direct.setOnCheckedChangeListener((v, on) -> {
             if (!syncingSwitch) VdService.setDirect(this, on);
@@ -367,6 +402,10 @@ public class MainActivity extends Activity {
     }
 
     private void handle(Intent i) {
+        if (i != null && INSTALL_STATUS.equals(i.getAction())) {
+            installStatus(i);
+            return;
+        }
         Uri u = i == null ? null : i.getData();
         if (u != null && "vdtun".equals(u.getScheme())) importLink(u.toString());
     }
@@ -375,6 +414,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         ui.post(tick);
+        checkUpdate();
     }
 
     @Override
@@ -430,6 +470,116 @@ public class MainActivity extends Activity {
         ui.postDelayed(this::refresh, 300);
     }
 
+    // ---------------------------------------------------------------- app update
+
+    private void checkUpdate() {
+        if (updBusy || SystemClock.elapsedRealtime() - updCheckedAt < 6 * 3600_000L && updCheckedAt != 0) return;
+        updCheckedAt = SystemClock.elapsedRealtime();
+        new Thread(() -> {
+            init();
+            String v = Vdtun.checkUpdate();
+            updVersion = v;
+            ui.post(this::updateCard);
+        }).start();
+    }
+
+    private void init() {
+        VdService.init(this);
+    }
+
+    private void updateCard() {
+        if (updCard == null) return;
+        boolean show = !updVersion.isEmpty();
+        updCard.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        if ("downloading".equals(updState)) {
+            updText.setText(getString(R.string.upd_downloading, Vdtun.updateProgress()));
+        } else if ("installing".equals(updState)) {
+            updText.setText(R.string.upd_installing);
+        } else if (!updState.isEmpty()) {
+            updText.setText(getString(R.string.upd_failed, updState));
+        } else {
+            updText.setText(getString(R.string.upd_available, updVersion));
+        }
+        updBtn.setVisibility(updBusy ? View.GONE : View.VISIBLE);
+    }
+
+    private void startUpdate() {
+        if (updBusy || updVersion.isEmpty()) return;
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            // once: the system's switch "allow installing apps from this source"
+            toast(getString(R.string.upd_allow));
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        updBusy = true;
+        updState = "downloading";
+        updateCard();
+        File f = new File(new File(getCacheDir(), "update"), "VD-TUN.apk");
+        new Thread(() -> {
+            f.getParentFile().mkdirs();
+            String e = Vdtun.downloadUpdate(f.getAbsolutePath());
+            if (e.isEmpty()) {
+                updState = "installing";
+                ui.post(this::updateCard);
+                try {
+                    install(f);
+                    return;   // the system asks the user; installStatus() follows
+                } catch (Exception x) {
+                    e = String.valueOf(x.getMessage());
+                }
+            }
+            String err = e;
+            ui.post(() -> {
+                updBusy = false;
+                updState = err;
+                updateCard();
+            });
+        }).start();
+    }
+
+    /** Hands the verified APK to the system installer (same signing key: it replaces this app). */
+    private void install(File f) throws Exception {
+        PackageInstaller pi = getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        sp.setAppPackageName(getPackageName());
+        int id = pi.createSession(sp);
+        try (PackageInstaller.Session s = pi.openSession(id)) {
+            try (InputStream in = new FileInputStream(f); OutputStream out = s.openWrite("vdtun.apk", 0, f.length())) {
+                byte[] buf = new byte[256 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                s.fsync(out);
+            }
+            // the VPN comes back after the update if it is on now (UpdateReceiver)
+            VdService.prefs(this).edit().putBoolean("resume_after_update", !VdService.OFF.equals(VdService.state)).apply();
+            int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            PendingIntent pend = PendingIntent.getActivity(this, 7,
+                    new Intent(this, MainActivity.class).setAction(INSTALL_STATUS), fl);
+            s.commit(pend.getIntentSender());
+        }
+        f.delete();
+    }
+
+    private void installStatus(Intent i) {
+        int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = Build.VERSION.SDK_INT >= 33 ? i.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
+                    : i.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) startActivity(confirm);
+            return;
+        }
+        updBusy = false;
+        if (st != PackageInstaller.STATUS_SUCCESS) {
+            VdService.prefs(this).edit().remove("resume_after_update").apply();
+            String m = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            updState = st == PackageInstaller.STATUS_FAILURE_ABORTED ? getString(R.string.upd_cancelled)
+                    : (m == null ? String.valueOf(st) : m);
+        }
+        updateCard();
+    }
+
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();
     }
@@ -470,19 +620,14 @@ public class MainActivity extends Activity {
         update.setAlpha(VdService.ON.equals(st) ? 1f : 0.45f);
         knob.setContentDescription(getString(VdService.OFF.equals(st) ? R.string.connect : R.string.disconnect));
         note.setVisibility(View.GONE);
-        boolean on = VdService.prefs(this).getBoolean("allow_direct", false);
-        if (direct.isChecked() != on) {   // the service may have turned it off
-            syncingSwitch = true;
-            direct.setChecked(on);
-            syncingSwitch = false;
-        }
-        directLine(on);
 
         JSONObject s = null;
         try {
             s = new JSONObject(Vdtun.status());
         } catch (Exception ignored) {
         }
+        directLine(s);
+        if (updBusy) updateCard();
         if (s != null && s.optBoolean("running")) {
             String p = s.optString("profile");
             int healthy = s.optInt("healthy");
@@ -547,19 +692,29 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void directLine(boolean on) {
-        String n = VdService.directNote;
-        if (VdService.DIRECT_AUTO_OFF.equals(n) && !on) {
-            directNote.setText(R.string.direct_auto_off);
-            directNote.setTextColor(ORANGE);
-        } else if (on && VdService.DIRECT_CHECKING.equals(n)) {
-            directNote.setText(R.string.direct_checking);
-            directNote.setTextColor(AMBER);
-        } else if (on && VdService.DIRECT_OK.equals(n)) {
-            directNote.setText(R.string.direct_ok);
-            directNote.setTextColor(GREEN);
-        } else {
-            directNote.setText("");
+    /** The direct path's state in this network, from the core (s: its status, null when not running). */
+    private void directLine(JSONObject s) {
+        String st = s == null || !s.optBoolean("running") ? "" : s.optString("direct_state");
+        if (!direct.isChecked()) st = "off";
+        switch (st) {
+            case "ok":
+                directNote.setText(R.string.direct_ok);
+                directNote.setTextColor(GREEN);
+                break;
+            case "down":
+                directNote.setText(R.string.direct_down);
+                directNote.setTextColor(ORANGE);
+                break;
+            case "checking":
+                directNote.setText(R.string.direct_checking);
+                directNote.setTextColor(AMBER);
+                break;
+            case "off":
+                directNote.setText(R.string.direct_off);
+                directNote.setTextColor(0xFF6B7280);
+                break;
+            default:
+                directNote.setText("");
         }
         directNote.setVisibility(directNote.getText().length() == 0 ? View.GONE : View.VISIBLE);
     }

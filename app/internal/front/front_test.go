@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -467,5 +469,51 @@ func TestLocalTargetsRefused(t *testing.T) {
 	}
 	if !localTarget("[fe80::1]") || localTarget("8.8.8.8") || localTarget("ya.ru") {
 		t.Fatal("localTarget classification")
+	}
+}
+
+// A frozen flow ends with a reset (the app sees an error, not a short reply); two freezes on one path within the
+// burst window put it aside, so the next flow goes another way at once.
+func TestFreezeResetAndBurst(t *testing.T) {
+	fz, ok := startCore(t, "freeze", 0), startCore(t, "ok", 0)
+	h := newHarness(t, map[string]*fakeCore{"fz": fz, "ok": ok}, func(p *selector.Policy) { p.RaceK = 1 })
+	// make the freezing path the favourite
+	for i := 0; i < 30; i++ {
+		h.sel.Success("net", "fz", 10*time.Millisecond)
+	}
+	// flows until two have frozen (the sampler may send one to the good path in between)
+	resets, freezes, burst := 0, 0, false
+	for i := 0; i < 10 && freezes < 2; i++ {
+		c := h.socks(t, "example.com", 443, clientHello)
+		buf := make([]byte, 65536)
+		c.SetReadDeadline(time.Now().Add(8 * time.Second))
+		for {
+			_, err := c.Read(buf)
+			if err != nil {
+				if errors.Is(err, syscall.ECONNRESET) {
+					resets++
+				}
+				break
+			}
+		}
+		c.Close()
+		time.Sleep(50 * time.Millisecond)
+		for len(h.events) > 0 {
+			if e := <-h.events; e["ev"] == "freeze" {
+				freezes++
+				burst = burst || e["burst"] == true
+			}
+		}
+	}
+	if freezes != 2 || resets != freezes {
+		t.Fatalf("freezes %d, ended with a reset %d", freezes, resets)
+	}
+	if !burst {
+		t.Fatal("two freezes in a row not seen as a burst")
+	}
+	for i := 0; i < 20; i++ {
+		if w := h.sel.Wave("net", 1, nil); len(w) != 1 || w[0] != "ok" {
+			t.Fatalf("after the burst the frozen path is still first: %v", w)
+		}
 	}
 }

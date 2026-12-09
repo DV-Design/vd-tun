@@ -10,7 +10,7 @@ mkdir -p "$JNI" "$ROOT/android/app/libs"
 cp "$ROOT/out/cores/android-arm64/xray" "$JNI/libxray.so"
 cp "$ROOT/out/cores/android-arm64/sing-box" "$JNI/libsingbox.so"
 cd "$ROOT/app"
-gomobile bind -target=android/arm64 -androidapi 24 -javapkg=app.vdtun -trimpath -ldflags="-s -w" \
+CGO_LDFLAGS="-Wl,-z,max-page-size=16384" gomobile bind -target=android/arm64 -androidapi 24 -javapkg=app.vdtun -trimpath -ldflags="-s -w" \
   -o "$ROOT/android/app/libs/vdtun.aar" ./mobile
 rm -f "$ROOT/android/app/libs/vdtun-sources.jar"
 cd "$ROOT/android" && ./gradlew assembleRelease
