@@ -84,6 +84,8 @@ var strs = map[string]map[string]string{
 	"need_admin":     {EN: "run as administrator", RU: "нужен запуск с правами администратора"},
 	"direct":         {EN: "Use the direct path automatically", RU: "Автоматически использовать прямой путь"},
 	"direct_tip":     {EN: "VD-TUN checks the direct path to Italy in each network: where it works, traffic goes straight there, where it freezes or breaks, through Russia. Turn off to always go through Russia.", RU: "VD-TUN проверяет прямой путь в Италию в каждой сети: где он работает, трафик идёт напрямую, где замерзает или пропадает — через Россию. Выключите, чтобы всегда ходить через Россию."},
+	"stats":          {EN: "Send an anonymous summary", RU: "Отправлять анонимную сводку"},
+	"stats_tip":      {EN: "Every 6 hours: how many path checks passed, how long they took and how often connections froze, per kind of network (Wi-Fi, computer, or the mobile operator's code). No addresses, sites or network names. Helps us fix connections for everyone on your operator.", RU: "Раз в 6 часов: сколько проверок путей прошло, сколько они заняли и как часто зависали соединения, по типу сети (Wi-Fi, компьютер или код мобильного оператора). Без адресов, сайтов и названий сетей. Помогает чинить связь у всех на вашем операторе."},
 	"status_page":    {EN: "Status page", RU: "Страница состояния"},
 	"folder":         {EN: "Settings folder", RU: "Папка настроек"},
 	"language":       {EN: "Language / Язык", RU: "Язык / Language"},

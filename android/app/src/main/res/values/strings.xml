@@ -23,6 +23,8 @@
     <string name="notif_channel">Connection</string>
     <string name="notif_on">VD-TUN is on</string>
     <string name="vpn_denied">VPN permission was not given</string>
+    <string name="stats">Send an anonymous summary</string>
+    <string name="stats_tip">Every 6 hours: how many path checks passed, how long they took and how often connections froze, per kind of network (Wi-Fi or the mobile operator\'s code). No addresses, sites or network names. Helps us fix connections for everyone on your operator.</string>
     <string name="direct_badge">faster</string>
     <string name="direct_checking">Checking the direct path in this network…</string>
     <string name="direct_ok">Works in this network: traffic goes straight to Italy</string>

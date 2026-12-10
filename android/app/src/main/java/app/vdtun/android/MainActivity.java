@@ -254,6 +254,27 @@ public class MainActivity extends Activity {
         dc.addView(directNote, matchWrap(px(8)));
         col.addView(dc, matchWrap(px(12)));
 
+        // anonymous summary: off until the user turns it on (the choice lives in the core's state folder)
+        LinearLayout sc = new LinearLayout(this);
+        sc.setOrientation(LinearLayout.VERTICAL);
+        sc.setBackground(round(card, px(18)));
+        sc.setPadding(px(18), px(14), px(14), px(16));
+        LinearLayout sh = row();
+        TextView st = text(16, ink, true);
+        st.setText(R.string.stats);
+        sh.addView(st, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Switch stats = new Switch(this);
+        stats.setChecked(Vdtun.shareStats());
+        tintSwitch(stats);
+        stats.setOnCheckedChangeListener((v, on) -> Vdtun.setShareStats(on));
+        sh.addView(stats);
+        sc.addView(sh);
+        TextView stip = text(13, sub, false);
+        stip.setText(R.string.stats_tip);
+        stip.setLineSpacing(0, 1.15f);
+        sc.addView(stip, matchWrap(px(6)));
+        col.addView(sc, matchWrap(px(12)));
+
         // profile actions
         LinearLayout acts = row();
         paste = action(getString(R.string.paste_short));

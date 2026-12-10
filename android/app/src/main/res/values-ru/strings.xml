@@ -23,6 +23,8 @@
     <string name="notif_channel">Подключение</string>
     <string name="notif_on">VD-TUN включён</string>
     <string name="vpn_denied">Разрешение на VPN не дано</string>
+    <string name="stats">Отправлять анонимную сводку</string>
+    <string name="stats_tip">Раз в 6 часов: сколько проверок путей прошло, сколько они заняли и как часто зависали соединения, по типу сети (Wi-Fi или код мобильного оператора). Без адресов, сайтов и названий сетей. Помогает чинить связь у всех на вашем операторе.</string>
     <string name="direct_badge">быстрее</string>
     <string name="direct_checking">Проверяю прямой путь в этой сети…</string>
     <string name="direct_ok">Работает в этой сети: трафик идёт напрямую в Италию</string>

@@ -68,6 +68,7 @@ type App struct {
 	Cores      *cores.Manager
 	Front      *front.Front
 	tel        *telemetry
+	rep        *reportAgg
 
 	lang        atomic.Value // "en" / "ru": the status page follows the app's language
 	modeMu      sync.Mutex
@@ -109,6 +110,8 @@ func New(cfg Config) (*App, error) {
 	pol.AllowDirect = cfg.AllowDirect // the user's choice, never the bundle's
 	pol.Clamp()
 	a.tel = &telemetry{path: filepath.Join(dir, "telemetry.jsonl")}
+	a.rep = newReportAgg()
+	a.tel.on = func(ev front.Event) { a.rep.add(a.NetID(), ev) }
 	a.Cores = cores.New(dir, cfg.SingBox, cfg.Xray, cfg.BasePort, func(s string) { Logf("%s", s) })
 	a.variants = a.Cores.Assign(p.Variants)
 	if len(a.variants) == 0 && p.Active() {
@@ -244,7 +247,7 @@ func (a *App) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel, a.ctx = cancel, ctx
 	a.loadDirectReports()
-	for _, f := range []func(context.Context){a.watchNetwork, a.probeLoop, a.saveLoop, a.guardLoop} {
+	for _, f := range []func(context.Context){a.watchNetwork, a.probeLoop, a.saveLoop, a.guardLoop, a.reportLoop} {
 		a.wg.Add(1)
 		go func(f func(context.Context)) { defer a.wg.Done(); f(ctx) }(f)
 	}
@@ -739,9 +742,13 @@ func (a *App) statusMux() http.Handler {
 type telemetry struct {
 	mu   sync.Mutex
 	path string
+	on   func(front.Event) // the anonymous summary counts what it needs
 }
 
 func (t *telemetry) emit(ev front.Event) {
+	if t.on != nil {
+		t.on(ev)
+	}
 	ev["t"] = float64(time.Now().UnixMilli()/100) / 10
 	b, err := json.Marshal(ev)
 	if err != nil {

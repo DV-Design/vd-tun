@@ -19,6 +19,10 @@ Desktop (macOS, Windows) and Android.
 - **Settings from the profile.** The resolver asked through the tunnel (`dns`), the Russian zones and the
   resolver for Russian names, the GeoIP rule set and the check URLs come in the signed profile too; without them
   the app uses its built-in defaults. A UDP path (Hysteria2 with port hopping) is one more variant in the race.
+- **Anonymous summary, only if you turn it on.** Off by default. When on, every 6 hours the app sends the
+  profile's server how many path checks passed, how long they took and how often connections froze, per kind of
+  network (mobile operator code, Wi-Fi, desktop). No addresses, sites, network names or profile token
+  (`app/internal/app/report.go`).
 - **Android:** a VpnService with a round connect button and traffic (speed and totals for the session).
 - **Desktop:** a tray app with three modes: system proxy, whole computer (TUN), or configured apps only
   (SOCKS5/HTTP on 127.0.0.1:1080).

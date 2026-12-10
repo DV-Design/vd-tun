@@ -88,6 +88,7 @@ footer button{background:none;border:0;color:var(--red);cursor:pointer;font-size
   <label class="opt"><input type="radio" name="mode" value="proxy"><span><b id="t_mode_proxy"></b><small id="t_mode_proxy_tip"></small></span></label>
   <label class="opt" id="tunopt"><input type="radio" name="mode" value="tun"><span><b id="t_mode_tun"></b><small id="t_mode_tun_tip"></small></span></label>
   <button class="sec" id="adminb" hidden style="width:100%;margin:2px 0 8px"></button>
+  <label class="opt"><input type="checkbox" id="stats"><span><b id="t_stats"></b><small id="t_stats_tip"></small></span></label>
   <label class="lbl" id="t_language"></label>
   <select id="lang"><option value="auto" id="t_lang_auto"></option><option value="en">English</option><option value="ru">Русский</option></select>
   <div class="row"><button class="sec" id="updateb"></button><button class="sec" id="changeb"></button></div>
@@ -103,7 +104,7 @@ function $(i){return document.getElementById(i)}
 function api(p,b){return fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json','X-VDTUN':'1'},body:JSON.stringify(b||{})})
  .then(function(r){return r.json()}).then(function(j){load();return j})}
 function txt(i,k){var e=$(i);if(e)e.textContent=T[k]||''}
-function labels(){['add_title','add_hint','settings','mode','mode_proxy','mode_proxy_tip','mode_tun','mode_tun_tip','direct','direct_tip','language','lang_auto','download','upload']
+function labels(){['add_title','add_hint','settings','mode','mode_proxy','mode_proxy_tip','mode_tun','mode_tun_tip','direct','direct_tip','stats','stats_tip','language','lang_auto','download','upload']
  .forEach(function(k){txt('t_'+k,k)});
  txt('t_dt_title','dt_title');txt('t_dt_about','dt_about');
  $('t_close_hint').textContent=S.os=='darwin'?T.close_hint_mac:T.close_hint;
@@ -135,7 +136,7 @@ function render(){
  var t=document.querySelector('input[value=tun]');t.disabled=!S.can_tun;$('tunopt').className='opt'+(S.can_tun?'':' dis');
  $('t_mode_tun_tip').textContent=S.can_tun?T.mode_tun_tip:(T.tun_short+' — '+(S.tun_why||''));
  var ab=$('adminb');ab.hidden=!S.can_elevate;ab.textContent=S.elevate_text||T.run_admin;
- $('direct').checked=!!S.direct;$('direct').disabled=!S.running;$('lang').value=S.lang||'auto';
+ $('direct').checked=!!S.direct;$('direct').disabled=!S.running;$('stats').checked=!!S.stats;$('lang').value=S.lang||'auto';
  $('updateb').disabled=!S.running;
  var d=S.dt||{};$('dtcard').hidden=!S.running;$('dtres').textContent=d.text||'';
  var ds=$('dtstate');ds.textContent=d.state_text||'';ds.hidden=!d.state_text;ds.className='dtres'+(d.state=='ok'?' good':d.state=='down'?' bad':'');
@@ -160,6 +161,7 @@ $('adminb').onclick=function(){api('elevate')};
 $('folderb').onclick=function(){api('folder')};
 document.querySelectorAll('input[name=mode]').forEach(function(r){r.onchange=function(){api('mode',{mode:r.value})}});
 $('direct').onchange=function(){api('direct',{on:$('direct').checked})};
+$('stats').onchange=function(){api('stats',{on:$('stats').checked})};
 $('lang').onchange=function(){api('lang',{lang:$('lang').value})};
 $('quitb').onclick=function(){if(confirm(T.quit_confirm))api('quit').then(function(){window.close()},function(){window.close()})};
 load();setInterval(load,2000);
