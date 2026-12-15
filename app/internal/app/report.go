@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,12 +19,12 @@ import (
 	"tunnelapp/internal/version"
 )
 
-// Anonymous summary (only when the user turned it on): per kind of network and per path, how many checks passed or
+// Anonymous summary (on by default since 0.3.11; the switch is in the advanced settings): per kind of network and per path, how many checks passed or
 // failed, how long they took, how many flows froze and how many races every path lost. It tells us how the paths work
 // in real Russian networks, which our own checks from a datacenter cannot see.
 // Never in it: addresses, sites, network names or ids, the profile token. On a phone the kind of a mobile network is
 // the operator's public code (MCC-MNC, e.g. 250-01); a Wi-Fi or a computer's network is just "wifi" / "desktop".
-// It goes to the profile's server about every 6 hours, directly first (that server is in Russia, so it can tell the
+// It goes to the profile's server at most every 6 hours (the time of the last one is kept over restarts), directly first (that server is in Russia, so it can tell the
 // operator from where the report came and forget the address at once), then through the tunnel.
 
 const (
@@ -31,6 +32,7 @@ const (
 	reportPath    = "/vdtun-report"
 	reportMaxRows = 200
 	shareFile     = "share_stats"
+	sentFile      = "share_sent" // its modification time = the last summary sent
 )
 
 type reportRow struct {
@@ -171,18 +173,23 @@ func reportOS() string {
 	return runtime.GOOS
 }
 
-// ShareStatsIn: whether the user agreed to send the anonymous summary (off until they turn it on); kept in the state
-// folder, so the choice can be made while the app is not running.
+// ShareStatsIn: whether the anonymous summary is sent: yes, unless the user turned it off; kept in the state folder, so
+// the choice can be made while the app is not running.
 func ShareStatsIn(dir string) bool {
 	b, err := os.ReadFile(filepath.Join(dir, shareFile))
-	return err == nil && strings.TrimSpace(string(b)) == "on"
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist) // the choice cannot be read: do not send
+	}
+	return strings.TrimSpace(string(b)) != "off"
 }
 
 func SetShareStatsIn(dir string, on bool) {
+	v := "off\n"
 	if on {
-		os.WriteFile(filepath.Join(dir, shareFile), []byte("on\n"), 0o600)
-	} else {
-		os.Remove(filepath.Join(dir, shareFile))
+		v = "on\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, shareFile), []byte(v), 0o600); err != nil {
+		Logf("anonymous summary: the choice was not saved: %v", err)
 	}
 }
 
@@ -197,18 +204,22 @@ func (a *App) SetShareStats(on bool) {
 }
 
 func (a *App) reportLoop(ctx context.Context) {
-	last := time.Now()
 	for sleep(ctx, 10*time.Minute) {
-		if time.Since(last) < reportEvery {
-			continue
-		}
-		last = time.Now()
 		if !a.ShareStats() {
 			a.rep.take("")
 			continue
 		}
-		a.sendReport(ctx)
+		if a.reportDue() {
+			a.sendReport(ctx)
+		}
 	}
+}
+
+// reportDue: 6 hours since the last summary that was sent, also by an earlier run of the app: people who turn the VPN on
+// for an hour are counted too.
+func (a *App) reportDue() bool {
+	st, err := os.Stat(filepath.Join(a.dir, sentFile))
+	return err != nil || time.Since(st.ModTime()) >= reportEvery || time.Until(st.ModTime()) > time.Minute
 }
 
 func (a *App) sendReport(ctx context.Context) {
@@ -240,6 +251,8 @@ func (a *App) sendReport(ctx context.Context) {
 		}
 		cancel()
 		if err == nil && resp.StatusCode/100 == 2 {
+			os.WriteFile(filepath.Join(a.dir, sentFile), nil, 0o600)
+			os.Chtimes(filepath.Join(a.dir, sentFile), time.Now(), time.Now())
 			Logf("anonymous summary sent (%d bytes, %s)", len(body), map[bool]string{true: "direct", false: "through the tunnel"}[via == nil])
 			return
 		}

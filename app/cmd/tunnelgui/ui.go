@@ -295,7 +295,7 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 var uiKeys = []string{"connected", "disconnected", "connect", "disconnect", "add_title", "add_hint", "link_ph", "paste",
 	"add", "adding", "settings", "mode", "mode_proxy", "mode_proxy_tip", "mode_tun", "mode_tun_tip", "direct",
-	"direct_tip", "stats", "stats_tip", "language", "lang_auto", "update_profile", "change_profile", "open_folder", "retry", "quit",
+	"direct_tip", "advanced", "stats", "stats_tip", "language", "lang_auto", "update_profile", "change_profile", "open_folder", "retry", "quit",
 	"close_hint", "close_hint_mac", "quit_confirm", "profile", "run_admin", "tun_short", "dt_title", "dt_about", "dt_button",
 	"dt_again", "download", "upload", "total", "session"}
 

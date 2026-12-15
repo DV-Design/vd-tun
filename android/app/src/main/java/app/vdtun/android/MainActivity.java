@@ -254,27 +254,6 @@ public class MainActivity extends Activity {
         dc.addView(directNote, matchWrap(px(8)));
         col.addView(dc, matchWrap(px(12)));
 
-        // anonymous summary: off until the user turns it on (the choice lives in the core's state folder)
-        LinearLayout sc = new LinearLayout(this);
-        sc.setOrientation(LinearLayout.VERTICAL);
-        sc.setBackground(round(card, px(18)));
-        sc.setPadding(px(18), px(14), px(14), px(16));
-        LinearLayout sh = row();
-        TextView st = text(16, ink, true);
-        st.setText(R.string.stats);
-        sh.addView(st, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Switch stats = new Switch(this);
-        stats.setChecked(Vdtun.shareStats());
-        tintSwitch(stats);
-        stats.setOnCheckedChangeListener((v, on) -> Vdtun.setShareStats(on));
-        sh.addView(stats);
-        sc.addView(sh);
-        TextView stip = text(13, sub, false);
-        stip.setText(R.string.stats_tip);
-        stip.setLineSpacing(0, 1.15f);
-        sc.addView(stip, matchWrap(px(6)));
-        col.addView(sc, matchWrap(px(12)));
-
         // profile actions
         LinearLayout acts = row();
         paste = action(getString(R.string.paste_short));
@@ -295,6 +274,41 @@ public class MainActivity extends Activity {
         update.setOnClickListener(v -> {
             new Thread(Vdtun::refreshNow).start();
             toast(getString(R.string.update_profile));
+        });
+
+        // advanced settings, closed until tapped: the anonymous summary (on unless turned off; the choice lives in the
+        // core's state folder)
+        TextView adv = text(14, sub, true);
+        adv.setGravity(Gravity.CENTER);
+        adv.setPadding(0, px(14), 0, px(14));
+        adv.setBackground(new RippleDrawable(ColorStateList.valueOf(line), null, round(Color.WHITE, px(14))));
+        adv.setText(getString(R.string.advanced) + " ▾");
+        col.addView(adv, matchWrap(px(8)));
+        LinearLayout sc = new LinearLayout(this);
+        sc.setOrientation(LinearLayout.VERTICAL);
+        sc.setBackground(round(card, px(18)));
+        sc.setPadding(px(18), px(14), px(14), px(16));
+        LinearLayout sh = row();
+        TextView st = text(16, ink, true);
+        st.setText(R.string.stats);
+        sh.addView(st, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Switch stats = new Switch(this);
+        stats.setChecked(Vdtun.shareStats());
+        tintSwitch(stats);
+        stats.setOnCheckedChangeListener((v, on) -> Vdtun.setShareStats(on));
+        sh.addView(stats);
+        sc.addView(sh);
+        TextView stip = text(13, sub, false);
+        stip.setText(R.string.stats_tip);
+        stip.setLineSpacing(0, 1.15f);
+        sc.addView(stip, matchWrap(px(6)));
+        sc.setVisibility(View.GONE);
+        col.addView(sc, matchWrap(px(4)));
+        adv.setOnClickListener(v -> {
+            boolean open = sc.getVisibility() != View.VISIBLE;
+            sc.setVisibility(open ? View.VISIBLE : View.GONE);
+            adv.setText(getString(R.string.advanced) + (open ? " ▴" : " ▾"));
+            if (open) sc.post(() -> sc.requestRectangleOnScreen(new android.graphics.Rect(0, 0, sc.getWidth(), sc.getHeight())));
         });
 
         ScrollView sv = new ScrollView(this);

@@ -174,7 +174,7 @@ func SetAllowDirect(on bool) {
 	}
 }
 
-// ShareStats / SetShareStats: the user's consent to the anonymous summary (see app/report.go); works while stopped.
+// ShareStats / SetShareStats: whether the anonymous summary is sent: on unless the user turned it off (see app/report.go); works while stopped.
 func ShareStats() bool {
 	mu.Lock()
 	d := dir

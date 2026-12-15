@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"tunnelapp/internal/front"
 	"tunnelapp/internal/profile"
@@ -61,8 +62,8 @@ func TestReportCountsTakesAndPutsBack(t *testing.T) {
 	}
 }
 
-// Off by default; on: the summary goes to the profile's server (pin checked) at /vdtun-report; off again drops it.
-func TestShareStatsSendsOnlyWhenAgreed(t *testing.T) {
+// On by default; the summary goes to the profile's server (pin checked) at /vdtun-report; off is kept and drops it.
+func TestShareStatsOnByDefaultAndOffIsKept(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	var got atomic.Value
 	var hits atomic.Int32
@@ -88,11 +89,14 @@ func TestShareStatsSendsOnlyWhenAgreed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.ShareStats() {
-		t.Fatal("on by default")
+	if !a.ShareStats() || !a.reportDue() {
+		t.Fatal("not on by default")
 	}
 	a.tel.emit(front.Event{"ev": "probe", "v": "v", "ok": true, "ttfb_ms": int64(120)})
-	a.SetShareStats(false) // what was gathered without consent is dropped
+	a.SetShareStats(false) // what was gathered is dropped
+	if a.ShareStats() || ShareStatsIn(dir) {
+		t.Fatal("the choice to turn it off was not kept")
+	}
 	if a.rep.take("") != nil {
 		t.Fatal("kept counts gathered while off")
 	}
@@ -105,6 +109,14 @@ func TestShareStatsSendsOnlyWhenAgreed(t *testing.T) {
 	body, _ := got.Load().(string)
 	if hits.Load() != 1 || !strings.Contains(body, `"ttfb_ms":120`) || strings.Contains(body, "tok") {
 		t.Fatalf("report: hits=%d body=%s", hits.Load(), body)
+	}
+	if a.reportDue() {
+		t.Fatal("due again right after one was sent")
+	}
+	old := time.Now().Add(-reportEvery - time.Minute)
+	os.Chtimes(filepath.Join(dir, sentFile), old, old)
+	if !a.reportDue() {
+		t.Fatal("not due after 6 hours")
 	}
 	a.sendReport(context.Background()) // nothing new: nothing sent
 	if hits.Load() != 1 {
