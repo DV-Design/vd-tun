@@ -16,29 +16,42 @@ import (
 	"time"
 
 	"tunnelapp/internal/front"
+	"tunnelapp/internal/netid"
 	"tunnelapp/internal/profile"
 )
 
+// The app sees only the hashed id (netid.Current), so the kind must be found from that one.
 func TestNetKindHidesTheNetwork(t *testing.T) {
-	for nid, want := range map[string]string{
+	defer netid.Set("", "")
+	for id, want := range map[string]string{
 		"cell|25001": "cell:25001", "cell|": "cell", "cell|25001; drop": "cell", "wifi|192.168.1.1|home.lan": "wifi",
-		"net|10.0.0.1|": "other", "3f9a0c": "desktop",
+		"net|10.0.0.1|": "other",
 	} {
-		if got := netKind(nid); got != want {
-			t.Errorf("netKind(%q) = %q, want %q", nid, got, want)
+		if got := netid.Kind(given(id)); got != want {
+			t.Errorf("kind of %q = %q, want %q", id, got, want)
 		}
 	}
+	if got := netid.Kind("3f9a0c"); got != "desktop" {
+		t.Errorf("unknown id: %q", got)
+	}
+}
+
+// given sets the network as the Android app does and returns the id the rest of the app gets.
+func given(id string) string {
+	netid.Set(id, "label")
+	nid, _ := netid.Current()
+	return nid
 }
 
 func TestReportCountsTakesAndPutsBack(t *testing.T) {
 	r := newReportAgg()
-	r.add("cell|25002", front.Event{"ev": "probe", "v": "ru-a", "ok": true, "ttfb_ms": int64(300)})
-	r.add("cell|25002", front.Event{"ev": "probe", "v": "ru-a", "ok": true, "ttfb_ms": int64(500)})
-	r.add("cell|25002", front.Event{"ev": "probe", "v": "ru-a", "ok": false, "ttfb_ms": int64(0)})
-	r.add("cell|25002", front.Event{"ev": "freeze", "v": "ru-a", "bytes": 16000})
-	r.add("wifi|x|y", front.Event{"ev": "race_fail", "v": "ru-b", "err": "eof"})
-	r.add("wifi|x|y", front.Event{"ev": "conn_failed", "port": 443})
-	r.add("wifi|x|y", front.Event{"ev": "mode", "mode": "tun"}) // not counted
+	r.add(given("cell|25002"), front.Event{"ev": "probe", "v": "ru-a", "ok": true, "ttfb_ms": int64(300)})
+	r.add(given("cell|25002"), front.Event{"ev": "probe", "v": "ru-a", "ok": true, "ttfb_ms": int64(500)})
+	r.add(given("cell|25002"), front.Event{"ev": "probe", "v": "ru-a", "ok": false, "ttfb_ms": int64(0)})
+	r.add(given("cell|25002"), front.Event{"ev": "freeze", "v": "ru-a", "bytes": 16000})
+	r.add(given("wifi|x|y"), front.Event{"ev": "race_fail", "v": "ru-b", "err": "eof"})
+	r.add(given("wifi|x|y"), front.Event{"ev": "conn_failed", "port": 443})
+	r.add(given("wifi|x|y"), front.Event{"ev": "mode", "mode": "tun"}) // not counted
 	b := r.take("tun")
 	if b == nil {
 		t.Fatal("nothing taken")

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -75,7 +76,34 @@ func Set(id, label string) {
 		return
 	}
 	h := sha256.Sum256([]byte("given|" + id))
-	given.Store(&[2]string{hex.EncodeToString(h[:])[:12], label})
+	k := hex.EncodeToString(h[:])[:12]
+	kinds.Store(k, kindOf(id))
+	given.Store(&[2]string{k, label})
+}
+
+var kinds sync.Map // network id -> kind: the id is a hash, its kind cannot be read back from it
+
+// Kind: what kind of network an id stands for (cell:<operator code>, cell, wifi, other; "desktop" when the app looked
+// the network up itself), without anything that identifies the network.
+func Kind(nid string) string {
+	if k, ok := kinds.Load(nid); ok {
+		return k.(string)
+	}
+	return "desktop"
+}
+
+func kindOf(id string) string {
+	switch {
+	case strings.HasPrefix(id, "cell|"):
+		code := strings.TrimPrefix(id, "cell|")
+		if len(code) >= 5 && len(code) <= 6 && strings.Trim(code, "0123456789") == "" {
+			return "cell:" + code
+		}
+		return "cell"
+	case strings.HasPrefix(id, "wifi|"):
+		return "wifi"
+	}
+	return "other"
 }
 
 // Current returns (id, human label).

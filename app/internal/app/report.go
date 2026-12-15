@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"tunnelapp/internal/front"
+	"tunnelapp/internal/netid"
 	"tunnelapp/internal/version"
 )
 
@@ -54,29 +55,12 @@ func newReportAgg() *reportAgg {
 	return &reportAgg{since: time.Now(), rows: map[[2]string]*reportRow{}, connFail: map[string]int{}}
 }
 
-// netKind: what kind of network a network id is, without anything that identifies it.
-func netKind(nid string) string {
-	switch {
-	case strings.HasPrefix(nid, "cell|"):
-		code := strings.TrimPrefix(nid, "cell|")
-		if len(code) >= 5 && len(code) <= 6 && strings.Trim(code, "0123456789") == "" {
-			return "cell:" + code
-		}
-		return "cell"
-	case strings.HasPrefix(nid, "wifi|"):
-		return "wifi"
-	case strings.HasPrefix(nid, "net|"):
-		return "other"
-	}
-	return "desktop"
-}
-
 func (r *reportAgg) add(nid string, ev front.Event) {
 	kind, _ := ev["ev"].(string)
 	if kind != "probe" && kind != "freeze" && kind != "race_fail" && kind != "conn_failed" {
 		return
 	}
-	nk := netKind(nid)
+	nk := netid.Kind(nid)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if kind == "conn_failed" {
