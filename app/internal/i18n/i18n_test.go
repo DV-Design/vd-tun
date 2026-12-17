@@ -17,7 +17,7 @@ func TestEveryStringInBothLanguages(t *testing.T) {
 }
 
 func TestSetAndT(t *testing.T) {
-	if Set(RU) != RU || T("quit") != "Выход" || T("working", 3) != "Работает · путей: 3" {
+	if Set(RU) != RU || T("quit") != "Выход" || T("profile", "x") != "Профиль: x" {
 		t.Fatal("ru")
 	}
 	if Set(EN) != EN || T("quit") != "Quit" {

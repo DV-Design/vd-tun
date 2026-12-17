@@ -13,7 +13,7 @@ Desktop (macOS, Windows) and Android.
   `app/cmd/*/tactics.pub`, so to use your own servers, replace that key with yours.
 - **Direct paths, automatically.** In each network the app checks whether the direct path to the exit works
   and uses it where it does; where it freezes or breaks, traffic goes through the entry server. A switch turns
-  direct paths off entirely.
+  direct paths off entirely (Advanced → Speed boost). The window only says that the speed boost is on.
 - **Reserve path and channel boost (0.4.0).** The reserve path looks like a video call over TURN/TLS. The boost starts
   in the background while the ordinary VPN already works: the exit server connects to the device, or the device
   opens a "call" over UDP (STUN checks, RTP-looking packets, QUIC inside) with keys received through the VPN. New
@@ -59,7 +59,7 @@ Desktop (macOS, Windows) and Android.
 
 ## Build
 
-Needs Go 1.27+.
+Needs Go 1.27.5+.
 
 ```bash
 cd app && go test ./...

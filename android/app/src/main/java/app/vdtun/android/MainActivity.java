@@ -50,7 +50,7 @@ import app.vdtun.vdtun.Vdtun;
 
 /**
  * One screen, top to bottom: title and profile, the round connect button with the state under it, traffic
- * (speed and totals), the administrator's message, the direct-paths option, profile actions.
+ * (speed and totals), the administrator's message, profile actions.
  */
 public class MainActivity extends Activity {
     // palette: light / dark picked at start from the system theme
@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
             ORANGE = 0xFFE65100, RED = 0xFFDC2626;
 
     private float dp;
-    private TextView profName, state, detail, timer, boost, downSpeed, downTotal, upSpeed, upTotal, note, directNote;
+    private TextView profName, state, detail, timer, boost, downSpeed, downTotal, upSpeed, upTotal, note;
     private View ring, knob, trafficCard;
     private ImageView power;
     private Switch direct;
@@ -232,44 +232,6 @@ public class MainActivity extends Activity {
         note.setPadding(px(16), px(12), px(16), px(12));
         col.addView(note, matchWrap(px(12)));
 
-        // direct paths: switch, plain explanation, the result of the check
-        LinearLayout dc = new LinearLayout(this);
-        dc.setOrientation(LinearLayout.VERTICAL);
-        dc.setBackground(round(card, px(18)));
-        dc.setPadding(px(18), px(14), px(14), px(16));
-        LinearLayout dh = row();
-        // title with the "faster" badge under it, the switch on the right: fits narrow phones too
-        LinearLayout dl = new LinearLayout(this);
-        dl.setOrientation(LinearLayout.VERTICAL);
-        TextView dt = text(16, ink, true);
-        dt.setText(R.string.direct);
-        dl.addView(dt);
-        TextView badge = text(11, GREEN, true);
-        badge.setText(getString(R.string.direct_badge).toUpperCase(Locale.ROOT));
-        badge.setBackground(round(GREEN_SOFT, px(8)));
-        badge.setPadding(px(8), px(2), px(8), px(2));
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.topMargin = px(6);
-        dl.addView(badge, bp);
-        dh.addView(dl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        direct = new Switch(this);
-        direct.setChecked(VdService.directAuto(this));
-        tintSwitch(direct);
-        direct.setOnCheckedChangeListener((v, on) -> {
-            if (!syncingSwitch) VdService.setDirect(this, on);
-            refresh();
-        });
-        dh.addView(direct);
-        dc.addView(dh);
-        TextView tip = text(13, sub, false);
-        tip.setText(R.string.direct_tip);
-        tip.setLineSpacing(0, 1.15f);
-        dc.addView(tip, matchWrap(px(6)));
-        directNote = text(13, sub, true);
-        dc.addView(directNote, matchWrap(px(8)));
-        col.addView(dc, matchWrap(px(12)));
-
         // profile actions
         LinearLayout acts = row();
         paste = action(getString(R.string.paste_short));
@@ -318,6 +280,25 @@ public class MainActivity extends Activity {
         stip.setText(R.string.stats_tip);
         stip.setLineSpacing(0, 1.15f);
         sc.addView(stip, matchWrap(px(6)));
+        // the speed-up works by itself; the switch is here for the rare network where it gets in the way
+        LinearLayout dh = row();
+        dh.setPadding(0, px(16), 0, 0);
+        TextView dt = text(16, ink, true);
+        dt.setText(R.string.direct);
+        dh.addView(dt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        direct = new Switch(this);
+        direct.setChecked(VdService.directAuto(this));
+        tintSwitch(direct);
+        direct.setOnCheckedChangeListener((v, on) -> {
+            if (!syncingSwitch) VdService.setDirect(this, on);
+            refresh();
+        });
+        dh.addView(direct);
+        sc.addView(dh);
+        TextView dtip = text(13, sub, false);
+        dtip.setText(R.string.direct_tip);
+        dtip.setLineSpacing(0, 1.15f);
+        sc.addView(dtip, matchWrap(px(6)));
         sc.setVisibility(View.GONE);
         col.addView(sc, matchWrap(px(4)));
         adv.setOnClickListener(v -> {
@@ -678,9 +659,9 @@ public class MainActivity extends Activity {
             s = new JSONObject(Vdtun.status());
         } catch (Exception ignored) {
         }
-        directLine(s);
         boolean fast = VdService.ON.equals(st) && s != null && s.optBoolean("running")
-                && s.optInt("healthy") > 0 && "on".equals(s.optString("boost"));
+                && s.optInt("healthy") > 0
+                && ("on".equals(s.optString("boost")) || "ok".equals(s.optString("direct_state")));
         boost.setVisibility(fast ? View.VISIBLE : View.GONE);
         if (updBusy) updateCard();
         if (s != null && s.optBoolean("running")) {
@@ -709,7 +690,7 @@ public class MainActivity extends Activity {
                 look("on");
                 state.setText(R.string.connected);
                 state.setTextColor(GREEN);
-                detail.setText(getString(R.string.paths_line, net, healthy));
+                detail.setText(net);
             }
             int up = s.optInt("uptime_s");
             timer.setText(getString(R.string.session, clock(up)));
@@ -745,33 +726,6 @@ public class MainActivity extends Activity {
                 detail.setText(starting ? "" : getString(R.string.tap_connect));
             }
         }
-    }
-
-    /** The direct path's state in this network, from the core (s: its status, null when not running). */
-    private void directLine(JSONObject s) {
-        String st = s == null || !s.optBoolean("running") ? "" : s.optString("direct_state");
-        if (!direct.isChecked()) st = "off";
-        switch (st) {
-            case "ok":
-                directNote.setText(R.string.direct_ok);
-                directNote.setTextColor(GREEN);
-                break;
-            case "down":
-                directNote.setText(R.string.direct_down);
-                directNote.setTextColor(ORANGE);
-                break;
-            case "checking":
-                directNote.setText(R.string.direct_checking);
-                directNote.setTextColor(AMBER);
-                break;
-            case "off":
-                directNote.setText(R.string.direct_off);
-                directNote.setTextColor(0xFF6B7280);
-                break;
-            default:
-                directNote.setText("");
-        }
-        directNote.setVisibility(directNote.getText().length() == 0 ? View.GONE : View.VISIBLE);
     }
 
     private void traffic(long up, long down) {

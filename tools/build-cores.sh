@@ -8,10 +8,12 @@ OUT=$ROOT/out/cores
 WORK=${TMPDIR:-/tmp}/vdtun-cores
 XRAY=a4a3dff            # Xray 26.10.31
 SINGBOX=v1.14.4
-# fixed versions for the govulncheck findings of 2026-12-09 (brotli, x/net, compress, grpc, x/crypto, websocket);
+# fixed versions for the govulncheck findings of 2026-12-09 and 2026-12-17 (the latter: pion/dtls, x/net, chi and Go itself);
 # no clash API in the client build (it pulled in go-chi with three IP-spoofing advisories)
-BUMP="github.com/andybalholm/brotli@v1.2.7 golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.20.2
-  google.golang.org/grpc@v1.83.2 github.com/go-chi/chi/v5@v5.3.0 golang.org/x/crypto@2f1f834330b2 github.com/gorilla/websocket@d67f41855da4"
+export GOTOOLCHAIN=go1.27.5
+BUMP="github.com/andybalholm/brotli@v1.2.7 golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.2
+  google.golang.org/grpc@v1.84.0 github.com/go-chi/chi/v5@v5.5.0 golang.org/x/crypto@v0.60.0 github.com/gorilla/websocket@d67f41855da4
+  github.com/pion/dtls/v3@v3.1.14"
 TARGETS=${TARGETS:-"darwin/arm64 windows/amd64"}
 
 build() { # name package version tags ldflags
@@ -23,6 +25,9 @@ build() { # name package version tags ldflags
     go get "$m" >/dev/null   # an unused module only adds an inert requirement
   done
   go get "$2@$3" >/dev/null   # refresh go.sum for the bumped graph, same core version
+  for m in $BUMP; do   # an older pin further down the list can pull a library back: say so instead of shipping it
+    case $m in *@v*) go list -m -f '{{.Path}}@{{.Version}}' "${m%@*}" | awk -v w="$m" '{ print; if ($0 != w) print "NOTE: wanted " w }' ;; esac
+  done
   for t in $TARGETS; do
     local os=${t%/*} arch=${t#*/} ext=""
     local lf=""

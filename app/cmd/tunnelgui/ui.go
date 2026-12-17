@@ -198,10 +198,6 @@ func uiHandler() http.Handler {
 			} else {
 				out["user"] = user
 			}
-		case "directtest":
-			if x, _ := cur(); x != nil {
-				x.StartDirectTest()
-			}
 		case "update":
 			if x, _ := cur(); x != nil {
 				go x.RefreshNow()
@@ -296,8 +292,7 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 var uiKeys = []string{"connected", "disconnected", "connect", "disconnect", "add_title", "add_hint", "link_ph", "paste",
 	"add", "adding", "settings", "mode", "mode_proxy", "mode_proxy_tip", "mode_tun", "mode_tun_tip", "direct",
 	"direct_tip", "advanced", "stats", "stats_tip", "language", "lang_auto", "update_profile", "change_profile", "open_folder", "retry", "quit",
-	"close_hint", "close_hint_mac", "quit_confirm", "profile", "run_admin", "tun_short", "dt_title", "dt_about", "dt_button",
-	"dt_again", "boost_on", "boost_tip", "download", "upload", "total", "session"}
+	"close_hint", "close_hint_mac", "quit_confirm", "profile", "run_admin", "tun_short", "boost_on", "download", "upload", "total", "session"}
 
 var connAt atomic.Int64 // when the current session started (unix seconds), 0: not connected
 
@@ -342,9 +337,6 @@ func uiStatus() map[string]interface{} {
 		state, title = "on", i18n.T("connected")
 	}
 	sub := i18n.T("network", x.NetLabel())
-	if connected && healthy > 0 {
-		sub = i18n.T("working", healthy) + " · " + x.NetLabel()
-	}
 	s["running"] = true
 	s["connected"] = connected
 	// traffic through the tunnel, as on Android: totals here, speeds from the change between two polls
@@ -367,70 +359,6 @@ func uiStatus() map[string]interface{} {
 		}
 	}
 	s["direct"] = x.AllowDirect()
-	s["boost"] = state == "on" && x.Boost() == "on"
-	s["dt"] = directTestStatus(x)
+	s["boost"] = state == "on" && (x.Boost() == "on" || x.DirectState() == "ok")
 	return s
-}
-
-// directTestStatus: the state of the direct path in this network (auto mode), and the speed test's progress or its
-// last result here, as text for the window.
-func directTestStatus(x *app.App) map[string]interface{} {
-	running, done, total, r := x.DirectTestState()
-	out := map[string]interface{}{"running": running, "tested": r != nil}
-	st := x.DirectState()
-	out["state"] = st
-	switch st {
-	case "ok":
-		out["state_text"] = i18n.T("ds_ok")
-	case "down":
-		_, since, recheck, _ := x.Sel.DirectDown(x.NetID())
-		out["state_text"] = i18n.T("ds_down", since.Format("15:04"), recheck.Format("15:04"))
-	default:
-		out["state_text"] = i18n.T("ds_" + st)
-	}
-	if running {
-		out["text"] = i18n.T("dt_running", done, total)
-		return out
-	}
-	if r == nil {
-		out["text"] = i18n.T("dt_never")
-		return out
-	}
-	ru := i18n.T("dt_ru_fail")
-	if r.RU != nil && r.RU.OK {
-		ru = i18n.T("dt_ru_mbps", fmtMbps(r.RU.Mbps))
-	}
-	good := false
-	switch r.Verdict {
-	case app.DirectWorks:
-		out["text"], good = i18n.T("dt_works", r.OKCount, len(r.Direct), fmtMbps(r.Best.Mbps), ru), true
-	case app.DirectSlower:
-		ruMbps := "—"
-		if r.RU != nil {
-			ruMbps = fmtMbps(r.RU.Mbps)
-		}
-		out["text"] = i18n.T("dt_slower", fmtMbps(r.Best.Mbps), ruMbps)
-	case app.DirectBlocked:
-		out["text"] = i18n.T("dt_blocked", r.MaxKB)
-	case app.DirectUnreachable:
-		out["text"] = i18n.T("dt_unreachable")
-	default:
-		out["text"] = i18n.T("dt_none")
-	}
-	out["verdict"] = r.Verdict
-	out["good"] = good
-	t := time.Unix(r.At, 0)
-	when := t.Format("02.01 15:04")
-	if y, m, d := time.Now().Date(); t.Year() == y && t.Month() == m && t.Day() == d {
-		when = t.Format("15:04")
-	}
-	out["when"] = i18n.T("dt_when", when, r.Label)
-	return out
-}
-
-func fmtMbps(v float64) string {
-	if v >= 10 {
-		return strconv.FormatFloat(v, 'f', 0, 64)
-	}
-	return strconv.FormatFloat(v, 'f', 1, 64)
 }
