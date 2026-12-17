@@ -71,6 +71,7 @@ type Manager struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	extras map[string]*extra
+	fwd    map[string]int // variant with a carrier -> the local port the app listens on for it; kept across refreshes
 }
 
 // extra: a process outside the variant set (the TUN-mode sing-box), kept across bundle refreshes.
@@ -82,7 +83,7 @@ type extra struct {
 func New(dir, singbox, xray string, basePort int, log func(string)) *Manager {
 	return &Manager{Dir: dir, BasePort: basePort, Log: log,
 		Bins: map[string]string{"singbox": FindBinary(singbox, "sing-box"), "xray": FindBinary(xray, "xray")},
-		pids: map[string]int{}, exits: map[string]string{}, extras: map[string]*extra{}}
+		pids: map[string]int{}, exits: map[string]string{}, extras: map[string]*extra{}, fwd: map[string]int{}}
 }
 
 // Assign picks a core per variant (sing-box first, then Xray) and a local port. Returns the usable variants.
@@ -93,6 +94,9 @@ func (m *Manager) Assign(vs []bundle.Variant) []*selector.Variant {
 	m.raw = map[string]json.RawMessage{}
 	var out []*selector.Variant
 	used := map[int]bool{}
+	for _, p := range m.fwd {
+		used[p] = true
+	}
 	for i, v := range vs {
 		core := ""
 		for _, c := range order {
@@ -106,11 +110,17 @@ func (m *Manager) Assign(vs []bundle.Variant) []*selector.Variant {
 		}
 		port := m.freePort(m.BasePort+i, used)
 		used[port] = true
-		sv := &selector.Variant{ID: v.ID, Tags: v.Tags, Port: port, Core: core}
+		sv := &selector.Variant{ID: v.ID, Tags: v.Tags, Port: port, Core: core, Via: v.Via != nil}
 		if len(v.Prior) == 2 {
 			sv.Prior = [2]float64{v.Prior[0], v.Prior[1]}
 		}
-		if core == "singbox" {
+		if v.Via != nil {
+			m.raw[core+"/"+v.ID] = v.Via.SingBox
+			if m.fwd[v.ID] == 0 {
+				m.fwd[v.ID] = m.freePort(m.BasePort+1000+i, used)
+				used[m.fwd[v.ID]] = true
+			}
+		} else if core == "singbox" {
 			m.raw[core+"/"+v.ID] = v.SingBox
 		} else {
 			m.raw[core+"/"+v.ID] = v.Xray
@@ -119,6 +129,13 @@ func (m *Manager) Assign(vs []bundle.Variant) []*selector.Variant {
 		out = append(out, sv)
 	}
 	return out
+}
+
+// Forward: the local port the app has to listen on for a variant with a carrier.
+func (m *Manager) Forward(id string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fwd[id]
 }
 
 // freePort: the wanted port if nothing listens there, else the next free one (another app or a second copy
@@ -170,6 +187,9 @@ func (m *Manager) outbound(core string, v *selector.Variant) (map[string]interfa
 		}
 	}
 	ob["tag"] = "o-" + v.ID
+	if v.Via {
+		ob["server"], ob["server_port"] = "127.0.0.1", m.fwd[v.ID]
+	}
 	return ob, nil
 }
 

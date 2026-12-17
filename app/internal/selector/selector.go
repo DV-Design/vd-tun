@@ -23,6 +23,7 @@ type Variant struct {
 	Prior [2]float64
 	Port  int
 	Core  string
+	Via   bool // through one of the app's own carriers
 }
 
 func (v *Variant) Has(t string) bool {
@@ -68,6 +69,10 @@ type Net struct {
 	// DirectOK: when direct paths were last found working here. Until a check finds them working, a network's
 	// direct paths are used only as a last resort.
 	DirectOK float64 `json:"direct_ok,omitempty"`
+	// DirectRated: when the speed of direct paths was last compared with the way via Russia; DirectFast: not slower,
+	// so they go first (0.4.0).
+	DirectRated float64 `json:"direct_rated,omitempty"`
+	DirectFast  bool    `json:"direct_fast,omitempty"`
 }
 
 type Selector struct {
@@ -77,6 +82,7 @@ type Selector struct {
 	order    []string
 	nets     map[string]*Net
 	path     string
+	boost    bool // the connection made by the server is up and checked
 }
 
 func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
@@ -317,6 +323,56 @@ func (s *Selector) ClearDirectDown(nid string) {
 	n.DirectOK = now()
 }
 
+// SetDirectFast: the direct paths were compared with the way via Russia here.
+func (s *Selector) SetDirectFast(nid string, fast bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.net(nid)
+	n.DirectRated, n.DirectFast = now(), fast
+}
+
+// DirectFast: direct paths work here and go first; rated: their speed has been compared here.
+func (s *Selector) DirectFast(nid string) (fast, rated bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.net(nid)
+	return s.Policy.AllowDirect && n.DirectFast && n.DirectDown == 0 && n.DirectOK != 0, n.DirectRated != 0
+}
+
+// SetBoost: the variant tagged "boost" may be used (and goes first) or not.
+func (s *Selector) SetBoost(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.boost = on; on {
+		for _, id := range s.order { // what went wrong with an earlier connection says nothing about this one
+			if s.variants[id].Has("boost") {
+				for _, n := range s.nets {
+					delete(n.Arms, id)
+				}
+			}
+		}
+	}
+}
+
+// Cooling: the variant has failed several times in a row here.
+func (s *Selector) Cooling(nid, vid string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.arm(nid, vid).CoolUntil > now()
+}
+
+// Leads: the variant goes first and the others give it a moment (the fast way straight to Italy).
+func (s *Selector) Leads(nid, vid string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.variants[vid]
+	return v != nil && s.leadsLocked(nid, v)
+}
+
+func (s *Selector) leadsLocked(nid string, v *Variant) bool {
+	return v.Has("boost") && s.boost || v.Has("direct-foreign") && s.net(nid).DirectFast
+}
+
 // DirectChecked: direct paths were found working in the network, or are marked broken there.
 func (s *Selector) DirectChecked(nid string) bool {
 	s.mu.Lock()
@@ -368,7 +424,10 @@ func (s *Selector) frozeRecentlyLocked(nid, vid string) bool {
 // ---- ranking
 
 func (s *Selector) allowed(v *Variant) bool {
-	return v.Port != 0 && (!v.Has("direct-foreign") || s.Policy.AllowDirect)
+	if v.Has("boost") && !s.boost {
+		return false
+	}
+	return v.Port != 0 && (!(v.Has("direct-foreign") || v.Has("boost")) || s.Policy.AllowDirect)
 }
 
 func (s *Selector) tiersLocked(nid string, exclude map[string]bool) [3][]string {
@@ -400,6 +459,10 @@ func (s *Selector) tiersLocked(nid string, exclude map[string]bool) [3][]string 
 		case (flagged && v.Has("direct-foreign")) || s.frozeRecentlyLocked(nid, id):
 			tier = 1
 			x *= s.Policy.FreezePenalty
+		case v.Has("reserve"): // only when the usual paths fail
+			tier = 1
+		case s.leadsLocked(nid, v):
+			x += 1
 		}
 		t[tier] = append(t[tier], sc{x, id})
 	}
@@ -434,7 +497,7 @@ func (s *Selector) Exhausted(nid string) bool {
 	tn := now()
 	any := false
 	for _, id := range s.order {
-		if !s.allowed(s.variants[id]) {
+		if !s.allowed(s.variants[id]) || s.variants[id].Via {
 			continue
 		}
 		any = true
@@ -453,7 +516,7 @@ func (s *Selector) NeedsProbe(nid string, force bool) []*Variant {
 	tn := now()
 	for _, id := range s.order {
 		v := s.variants[id]
-		if !s.allowed(v) {
+		if !s.allowed(v) || v.Via { // checked by their own means; a probe would start a call
 			continue
 		}
 		if force || tn-s.arm(nid, id).LastOK > s.Policy.ProbeEvery.Seconds() {

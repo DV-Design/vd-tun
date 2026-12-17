@@ -99,7 +99,7 @@ func Start(allowDirect bool) string {
 	defer mu.Unlock()
 	x, err := app.New(app.Config{PubKey: pk, Listen: listen, Status: status, StateDir: dir,
 		SingBox: filepath.Join(libDir, "libsingbox.so"), Xray: filepath.Join(libDir, "libxray.so"),
-		BasePort: 42000, AllowDirect: allowDirect, Mode: app.ModeOff})
+		BasePort: 42000, AllowDirect: allowDirect, Mode: app.ModeOff, External: true})
 	if err == nil {
 		x.SetLang(lang)
 		err = x.Start()
@@ -218,6 +218,7 @@ func Status() string {
 		out["profile"], out["user"], out["notice"] = pst, user, notice
 		out["healthy"], out["network"] = x.HealthyPaths(), x.NetLabel()
 		out["allow_direct"], out["direct_state"] = x.AllowDirect(), x.DirectState()
+		out["boost"] = x.Boost()
 		out["front"] = s["front"]
 		// direct paths to the exit: how many are allowed and how long ago the freshest one worked (-1: never);
 		// the screen switches the option back off when none works after the user turned it on

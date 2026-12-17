@@ -43,6 +43,7 @@ type Config struct {
 	Xray        string
 	BasePort    int
 	AllowDirect bool
+	External    bool   // the traffic comes from outside (Android's VpnService): in use while it runs
 	Mode        string // "off" (apps use the port themselves), "proxy" (system proxy), "tun" (whole computer)
 }
 
@@ -82,6 +83,7 @@ type App struct {
 	wg          sync.WaitGroup
 	dt          directTest
 	guard       directGuard
+	boost       boost
 }
 
 // Logf writes one log line; line breaks in the values (from a server or a link) cannot forge extra lines.
@@ -109,6 +111,7 @@ func New(cfg Config) (*App, error) {
 	pol.Apply(p.Policy)
 	pol.AllowDirect = cfg.AllowDirect // the user's choice, never the bundle's
 	pol.Clamp()
+	a.boost.kick = make(chan struct{}, 1)
 	a.tel = &telemetry{path: filepath.Join(dir, "telemetry.jsonl")}
 	a.rep = newReportAgg()
 	a.tel.on = func(ev front.Event) { a.rep.add(a.NetID(), ev) }
@@ -247,7 +250,8 @@ func (a *App) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel, a.ctx = cancel, ctx
 	a.loadDirectReports()
-	for _, f := range []func(context.Context){a.watchNetwork, a.probeLoop, a.saveLoop, a.guardLoop, a.reportLoop} {
+	a.setCarriers(a.payload.Variants)
+	for _, f := range []func(context.Context){a.watchNetwork, a.probeLoop, a.saveLoop, a.guardLoop, a.reportLoop, a.boostLoop} {
 		a.wg.Add(1)
 		go func(f func(context.Context)) { defer a.wg.Done(); f(ctx) }(f)
 	}
@@ -272,6 +276,7 @@ func (a *App) Start() error {
 func (a *App) SetAllowDirect(on bool) {
 	p := a.Sel.P()
 	p.AllowDirect = on
+	defer a.kickBoost()
 	defer a.kickDirectCheck() // turned on where they were found broken: see whether they work now
 	a.Sel.SetPolicy(p)
 	Logf("direct paths: %v", on)
@@ -288,7 +293,11 @@ func (a *App) HealthyPaths() int {
 	recent := int(2 * a.Sel.P().ProbeEvery.Seconds())
 	n := 0
 	for _, r := range a.Sel.Snapshot(a.NetID()).Variants {
-		if r.Allowed && r.Tier == 0 && !r.Cooling && r.OKAgeS >= 0 && r.OKAgeS <= recent {
+		v := a.Sel.Variant(r.ID)
+		if v == nil || v.Has("boost") {
+			continue // "working" must not depend on the extra
+		}
+		if r.Allowed && (r.Tier == 0 || r.Tier == 1 && v.Has("reserve")) && !r.Cooling && r.OKAgeS >= 0 && r.OKAgeS <= recent {
 			n++
 		}
 	}
@@ -407,6 +416,7 @@ func (a *App) SetMode(m string) error {
 	a.mode = m
 	a.proxyMode.Store(m == ModeProxy)
 	Logf("mode: %s", m)
+	a.kickBoost()
 	a.tel.emit(front.Event{"ev": "mode", "mode": m})
 	return nil
 }
@@ -423,6 +433,7 @@ func (a *App) Stop() {
 		a.stLn.Close()
 	}
 	a.wg.Wait()
+	a.closeCarriers()
 	a.Sel.Save()
 	a.Cores.Stop()
 	Logf("stopped")
@@ -439,10 +450,22 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// watchNetwork: a full look every 10 s (on a computer it runs system tools), and at once when our own address on the way
+// out or the id given by the platform changes.
 func (a *App) watchNetwork(ctx context.Context) {
-	for sleep(ctx, 10*time.Second) {
+	addr, given, looked := outAddr(a.outProbe()), netid.Given(), time.Now()
+	for sleep(ctx, time.Second) {
+		x, g := outAddr(a.outProbe()), netid.Given()
+		moved := x != addr || g != given
+		if !moved && time.Since(looked) < 10*time.Second {
+			continue
+		}
+		addr, given, looked = x, g, time.Now()
 		nid, label := netid.Current()
 		if nid == a.NetID() {
+			if moved && x != "" { // the same network, but the old connections are gone
+				a.kickBoost()
+			}
 			continue
 		}
 		known := a.Sel.Touch(nid, label)
@@ -457,6 +480,18 @@ func (a *App) watchNetwork(ctx context.Context) {
 		go a.probeAll(ctx, true)
 		a.kickDirectCheck()
 	}
+}
+
+// outProbe: an address whose route is never ours (the servers are left out of the whole-computer mode)
+func (a *App) outProbe() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, v := range a.payload.Variants {
+		if v.Via != nil {
+			return v.Via.Addr
+		}
+	}
+	return "1.1.1.1:53"
 }
 
 func (a *App) probeOne(v *selector.Variant) {
@@ -624,6 +659,7 @@ func (a *App) apply(pl *bundle.Payload, raw []byte) error {
 	a.mu.Lock()
 	a.payload, a.variants = pl, vs
 	a.mu.Unlock()
+	a.setCarriers(pl.Variants)
 	if applySettings(pl) {
 		if a.Mode() == ModeTUN { // the TUN config carries these settings: start it again with the new ones
 			go func() {
@@ -684,7 +720,7 @@ func (a *App) Status() map[string]interface{} {
 	// same top-level shape as the Python trial controller, so tests/trial.py drives both
 	return map[string]interface{}{
 		"bundle": ver, "user": user, "profile": pst, "notice": notice, "uptime_s": int(time.Since(a.started).Seconds()),
-		"allow_direct": a.AllowDirect(), "direct_state": a.DirectState(), "listen": a.cfg.Listen, "mode": a.Mode(), "lang": a.Lang(), "bundle_expired": a.bundleExpired(),
+		"allow_direct": a.AllowDirect(), "direct_state": a.DirectState(), "boost": a.Boost(), "listen": a.cfg.Listen, "mode": a.Mode(), "lang": a.Lang(), "bundle_expired": a.bundleExpired(),
 		"cores": a.Cores.Status(),
 		"front": map[string]int64{"active": a.Front.Active.Load(), "total": a.Front.Total.Load(),
 			"failed": a.Front.Failed.Load(), "freezes_closed": a.Front.Freezes.Load(),

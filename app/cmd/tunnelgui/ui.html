@@ -15,6 +15,8 @@ background:var(--line);color:var(--mute);transition:.2s}
 .power svg{width:52px;height:52px}.power.on{background:var(--green);color:#fff;box-shadow:0 0 0 10px rgba(22,163,74,.15)}
 .power.bad{background:#fde68a;color:var(--amber)}.power:disabled{opacity:.5;cursor:default}
 .title{font-size:20px;font-weight:700}.sub{color:var(--mute);font-size:13px;margin-top:4px}
+.boost{display:inline-flex;align-items:center;gap:8px;margin-top:12px;padding:7px 14px;border-radius:999px;background:rgba(22,163,74,.13);color:var(--green);font-weight:600;font-size:14px}
+.boost i{width:10px;height:10px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(22,163,74,.22)}
 .big{display:block;width:100%;padding:12px;border-radius:10px;border:0;font-weight:600;font-size:15px;font-family:inherit;cursor:pointer;margin-top:14px;
 background:var(--blue);color:#fff}.big.off{background:var(--line);color:var(--fg)}
 .notice{background:#fef3c7;color:#78350f;border-radius:10px;padding:10px 12px;margin-top:12px;font-size:14px;text-align:left}
@@ -48,6 +50,7 @@ footer button{background:none;border:0;color:var(--red);cursor:pointer;font-size
   <button class="power" id="power" aria-label=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg></button>
   <div class="title" id="title"></div>
   <div class="sub" id="sub"></div>
+  <div class="boost" id="boost" role="status" hidden><i></i><span id="t_boost_on"></span></div>
   <div class="sub" id="session"></div>
   <div class="sub" id="user"></div>
   <button class="big" id="connb" hidden></button>
@@ -106,7 +109,7 @@ function $(i){return document.getElementById(i)}
 function api(p,b){return fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json','X-VDTUN':'1'},body:JSON.stringify(b||{})})
  .then(function(r){return r.json()}).then(function(j){load();return j})}
 function txt(i,k){var e=$(i);if(e)e.textContent=T[k]||''}
-function labels(){['add_title','add_hint','settings','mode','mode_proxy','mode_proxy_tip','mode_tun','mode_tun_tip','direct','direct_tip','advanced','stats','stats_tip','language','lang_auto','download','upload']
+function labels(){['add_title','add_hint','settings','mode','mode_proxy','mode_proxy_tip','mode_tun','mode_tun_tip','direct','direct_tip','advanced','stats','stats_tip','language','lang_auto','download','upload','boost_on']
  .forEach(function(k){txt('t_'+k,k)});
  txt('t_dt_title','dt_title');txt('t_dt_about','dt_about');
  $('t_close_hint').textContent=S.os=='darwin'?T.close_hint_mac:T.close_hint;
@@ -129,6 +132,7 @@ function render(){
  p.className='power'+(S.state=='on'?' on':S.state=='bad'?' bad':'');p.disabled=!S.running;p.hidden=noProf;
  p.setAttribute('aria-label',S.connected?T.disconnect:T.connect);p.title=S.connected?T.disconnect:T.connect;
  $('title').textContent=S.title||'';$('sub').textContent=S.sub||'';$('user').textContent=S.user?T.profile.replace('%s',S.user):'';
+ $('boost').hidden=!S.boost;$('boost').title=T.boost_tip||'';
  show('notice',S.notice);
  var m=$('msg');m.className='msg'+(S.info?' info':'');show('msg',S.msg||S.info);
  $('retry').hidden=!(S.state=='error');

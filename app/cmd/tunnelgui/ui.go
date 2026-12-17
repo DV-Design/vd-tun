@@ -297,7 +297,7 @@ var uiKeys = []string{"connected", "disconnected", "connect", "disconnect", "add
 	"add", "adding", "settings", "mode", "mode_proxy", "mode_proxy_tip", "mode_tun", "mode_tun_tip", "direct",
 	"direct_tip", "advanced", "stats", "stats_tip", "language", "lang_auto", "update_profile", "change_profile", "open_folder", "retry", "quit",
 	"close_hint", "close_hint_mac", "quit_confirm", "profile", "run_admin", "tun_short", "dt_title", "dt_about", "dt_button",
-	"dt_again", "download", "upload", "total", "session"}
+	"dt_again", "boost_on", "boost_tip", "download", "upload", "total", "session"}
 
 var connAt atomic.Int64 // when the current session started (unix seconds), 0: not connected
 
@@ -367,6 +367,7 @@ func uiStatus() map[string]interface{} {
 		}
 	}
 	s["direct"] = x.AllowDirect()
+	s["boost"] = state == "on" && x.Boost() == "on"
 	s["dt"] = directTestStatus(x)
 	return s
 }

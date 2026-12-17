@@ -329,6 +329,9 @@ func socksConnect(ctx context.Context, port int, req []byte) (net.Conn, error) {
 		tc.SetNoDelay(true)
 	}
 	c.SetDeadline(time.Now().Add(5 * time.Second))
+	// a core may answer only when its far end does: whoever has lost the race must not keep the winner waiting
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
 	fail := func(e error) (net.Conn, error) { c.Close(); return nil, e }
 	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
 		return fail(err)
@@ -362,6 +365,11 @@ func socksConnect(ctx context.Context, port int, req []byte) (net.Conn, error) {
 	return c, nil
 }
 
+// Dial connects to host:port through the path behind a local SOCKS port.
+func Dial(ctx context.Context, socks int, host string, port int) (net.Conn, error) {
+	return socksConnect(ctx, socks, socksAddr(host, port))
+}
+
 // ---- racing
 
 func replayable(first []byte) bool {
@@ -375,6 +383,10 @@ func replayable(first []byte) bool {
 	}
 	return false
 }
+
+// Lead: how long the usual paths wait for the fast way straight to Italy. It costs this much once when that way has
+// just died, and keeps new connections on it otherwise.
+var Lead = 900 * time.Millisecond
 
 type win struct {
 	vid   string
@@ -460,11 +472,19 @@ func (f *Front) race(t *target, first []byte) *win {
 			err error
 		}
 		ch := make(chan res, len(wave))
+		lead := time.Duration(0)
+		if f.Sel.Leads(nid, wave[0]) {
+			lead = Lead
+		}
 		for i, vid := range wave {
 			tried[vid] = true
 			v := f.Sel.Variant(vid)
+			delay := time.Duration(i) * p.Stagger
+			if i > 0 && lead > p.Stagger {
+				delay += lead - p.Stagger
+			}
 			go func(i int, vid string, port int) {
-				w, err := f.racer(ctx, vid, port, t, first, time.Duration(i)*p.Stagger, wait)
+				w, err := f.racer(ctx, vid, port, t, first, delay, wait)
 				ch <- res{w, vid, err}
 			}(i, vid, v.Port)
 		}
@@ -576,6 +596,7 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 	rec := &tlsRecords{isTLS: -1}
 	var down int64
 	last := time.Now()
+	handing := false // the app has not taken the last piece yet: it is the app that is slow, not the path
 	start := time.Now()
 	onDown := func(d []byte) {
 		mu.Lock()
@@ -603,7 +624,14 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 			n, err := up.Read(buf)
 			if n > 0 {
 				onDown(buf[:n])
-				if _, werr := c.Write(buf[:n]); werr != nil {
+				mu.Lock()
+				handing = true
+				mu.Unlock()
+				_, werr := c.Write(buf[:n])
+				mu.Lock()
+				handing, last = false, time.Now()
+				mu.Unlock()
+				if werr != nil {
 					break
 				}
 			}
@@ -611,8 +639,16 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 				break
 			}
 		}
-		// the server finished: tell the app at once (EOF), it may still be sending
+		// the server finished: tell the app at once (EOF), it may still be sending. In the middle of a TLS record it is
+		// the path that ended, not the server: the app must see an error and ask again
+		mu.Lock()
+		cut := rec.midRecord()
+		mu.Unlock()
 		if tc, ok := c.(*net.TCPConn); ok {
+			if cut {
+				tc.SetLinger(0)
+				tc.Close()
+			}
 			tc.CloseWrite()
 		}
 		done <- struct{}{}
@@ -636,7 +672,7 @@ func (f *Front) relay(c net.Conn, app io.Reader, t *target, first []byte) {
 				last = time.Now()
 			}
 			lastTick = time.Now()
-			stalled := rec.midRecord() && time.Since(last) >= stallAfter
+			stalled := !handing && rec.midRecord() && time.Since(last) >= stallAfter
 			b, n := down, rec.records
 			mu.Unlock()
 			if stalled {

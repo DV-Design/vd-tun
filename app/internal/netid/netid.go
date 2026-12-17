@@ -81,6 +81,14 @@ func Set(id, label string) {
 	given.Store(&[2]string{k, label})
 }
 
+// Given: the id the platform has set, "" if none. Cheap, unlike Current on a computer.
+func Given() string {
+	if g := given.Load(); g != nil {
+		return g[0]
+	}
+	return ""
+}
+
 var kinds sync.Map // network id -> kind: the id is a hash, its kind cannot be read back from it
 
 // Kind: what kind of network an id stands for (cell:<operator code>, cell, wifi, other; "desktop" when the app looked

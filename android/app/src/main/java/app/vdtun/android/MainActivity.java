@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
             ORANGE = 0xFFE65100, RED = 0xFFDC2626;
 
     private float dp;
-    private TextView profName, state, detail, timer, downSpeed, downTotal, upSpeed, upTotal, note, directNote;
+    private TextView profName, state, detail, timer, boost, downSpeed, downTotal, upSpeed, upTotal, note, directNote;
     private View ring, knob, trafficCard;
     private ImageView power;
     private Switch direct;
@@ -187,6 +187,22 @@ public class MainActivity extends Activity {
         detail = text(14, sub, false);
         detail.setGravity(Gravity.CENTER);
         col.addView(detail, matchWrap(px(2)));
+        // straight to Italy: an extra green light under the state
+        boost = text(14, GREEN, true);
+        boost.setText(R.string.boost_on);
+        boost.setGravity(Gravity.CENTER);
+        boost.setPadding(px(14), px(7), px(16), px(7));
+        boost.setBackground(round((GREEN & 0x00FFFFFF) | 0x22000000, px(18)));
+        GradientDrawable lamp = oval(GREEN);
+        lamp.setSize(px(10), px(10));
+        boost.setCompoundDrawablesRelativeWithIntrinsicBounds(lamp, null, null, null);
+        boost.setCompoundDrawablePadding(px(8));
+        boost.setVisibility(View.GONE);
+        LinearLayout.LayoutParams bo = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        bo.gravity = Gravity.CENTER_HORIZONTAL;
+        bo.topMargin = px(10);
+        col.addView(boost, bo);
         timer = text(13, sub, false);
         timer.setGravity(Gravity.CENTER);
         timer.setFontFeatureSettings("tnum");   // digits of equal width: the timer does not wobble
@@ -449,6 +465,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         ui.post(tick);
+        updateCard();   // a new window: the offer found earlier stays visible
         checkUpdate();
     }
 
@@ -662,6 +679,9 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         directLine(s);
+        boolean fast = VdService.ON.equals(st) && s != null && s.optBoolean("running")
+                && s.optInt("healthy") > 0 && "on".equals(s.optString("boost"));
+        boost.setVisibility(fast ? View.VISIBLE : View.GONE);
         if (updBusy) updateCard();
         if (s != null && s.optBoolean("running")) {
             String p = s.optString("profile");

@@ -66,7 +66,8 @@ func checkUpdate() {
 			continue
 		}
 		upd.mu.Lock()
-		if update.Newer(in.Version, version.Version) {
+		_, mine := in.Files[updatePackage] // a version may be for other systems only
+		if mine && update.Newer(in.Version, version.Version) {
 			if upd.latest == nil || upd.latest.Version != in.Version {
 				log.Printf("update: %s available (this is %s)", in.Version, version.Version)
 			}

@@ -129,7 +129,7 @@ func (a *App) runDirectTest(ctx context.Context) *DirectReport {
 	nid := a.NetID()
 	r := &DirectReport{Network: nid, Label: a.NetLabel(), At: time.Now().Unix()}
 	var direct []selector.Variant
-	exclude := map[string]bool{}
+	exclude := a.notRU()
 	for _, v := range a.Sel.Variants() {
 		if v.Has("direct-foreign") {
 			exclude[v.ID] = true

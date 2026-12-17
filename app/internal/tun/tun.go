@@ -40,6 +40,10 @@ func ServerIPs(vs []bundle.Variant) []string {
 		}
 	}
 	for _, v := range vs {
+		if v.Via != nil {
+			h, _, _ := net.SplitHostPort(v.Via.Addr)
+			add(h)
+		}
 		var sb struct {
 			Server string `json:"server"`
 		}

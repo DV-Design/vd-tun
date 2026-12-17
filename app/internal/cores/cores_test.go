@@ -101,3 +101,22 @@ func TestFreePortSkipsBusy(t *testing.T) {
 		t.Fatal("port already given to another variant reused")
 	}
 }
+
+// an outbound with a carrier dials our local port, the same one after a refresh
+func TestCarrierForward(t *testing.T) {
+	m := mgr(t)
+	vs := append(variants(), bundle.Variant{ID: "c", Tags: []string{"reserve"}, Via: &bundle.Via{Kind: "call", SingBox: []byte(`{"type":"vless","server":"1.2.3.4","server_port":5}`)}})
+	out := m.Assign(vs)
+	p := m.Forward("c")
+	if v := out[len(out)-1]; v.ID != "c" || !v.Via || p == 0 || p == v.Port {
+		t.Fatalf("%+v %d", v, p)
+	}
+	ob, err := m.outbound("singbox", out[len(out)-1])
+	if err != nil || ob["server"] != "127.0.0.1" || ob["server_port"] != p {
+		t.Fatalf("%v %v", ob, err)
+	}
+	m.Assign(vs)
+	if m.Forward("c") != p {
+		t.Fatal("the port moved")
+	}
+}

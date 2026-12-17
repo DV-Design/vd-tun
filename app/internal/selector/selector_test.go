@@ -286,3 +286,64 @@ func TestTimingShorterWhereFlowsFreeze(t *testing.T) {
 		t.Fatalf("burst path not put aside: %v", w)
 	}
 }
+
+// the boost: used only when switched on, then first; gone the moment it is switched off
+func TestBoostLeads(t *testing.T) {
+	p := DefaultPolicy()
+	p.AllowDirect = true
+	s := New(append(vs(), &Variant{ID: "boost", Tags: []string{"boost"}, Port: 5, Via: true},
+		&Variant{ID: "call", Tags: []string{"ru-entry", "reserve"}, Port: 6, Via: true}), p, filepath.Join(t.TempDir(), "state.json"))
+	for i := 0; i < 50; i++ {
+		if w := s.Wave("n", 10, nil); in(w, "boost") || in(w, "call") {
+			t.Fatalf("wave %v", w)
+		}
+	}
+	s.SetBoost(true)
+	for i := 0; i < 50; i++ {
+		if w := s.Wave("n", 3, nil); w[0] != "boost" || len(w) != 3 || !s.Leads("n", w[0]) {
+			t.Fatalf("wave %v", w)
+		}
+	}
+	for _, v := range s.NeedsProbe("n", true) {
+		if v.Via {
+			t.Fatal("a carrier is probed")
+		}
+	}
+	for i := 0; i < 3; i++ {
+		s.Failure("n", "boost", 1)
+	}
+	if !s.Cooling("n", "boost") || in(s.Wave("n", 3, nil), "boost") {
+		t.Fatal("a failing boost is still used")
+	}
+	s.SetBoost(false)
+	s.SetBoost(true)
+	if s.Wave("n", 3, nil)[0] != "boost" {
+		t.Fatal("a new connection pays for the old one")
+	}
+	p.AllowDirect = false
+	s.SetPolicy(p)
+	if in(s.Wave("n", 10, nil), "boost") {
+		t.Fatal("used although direct paths are off")
+	}
+}
+
+// the reserve goes before paths that keep failing
+func TestReserve(t *testing.T) {
+	s := New([]*Variant{{ID: "ru-a", Tags: []string{"ru-entry"}, Port: 1}, {ID: "call", Tags: []string{"reserve"}, Port: 2, Via: true}},
+		DefaultPolicy(), filepath.Join(t.TempDir(), "state.json"))
+	if w := s.Wave("n", 3, nil); len(w) != 1 || w[0] != "ru-a" {
+		t.Fatalf("wave %v", w)
+	}
+	if w := s.Wave("n", 3, map[string]bool{"ru-a": true}); len(w) != 1 || w[0] != "call" {
+		t.Fatalf("second wave %v", w)
+	}
+	for i := 0; i < 3; i++ {
+		s.Failure("n", "ru-a", 1)
+	}
+	if w := s.Wave("n", 3, nil); w[0] != "call" {
+		t.Fatalf("wave %v", w)
+	}
+	if !s.Exhausted("n") {
+		t.Fatal("the reserve hides that the usual paths fail")
+	}
+}

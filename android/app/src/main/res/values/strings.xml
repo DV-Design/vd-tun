@@ -5,8 +5,9 @@
     <string name="disconnect">Disconnect</string>
     <string name="paste_link">Paste profile link</string>
     <string name="update_profile">Update profile now</string>
+    <string name="boost_on">Channel boost is on</string>
     <string name="direct">Direct path to Italy, automatically</string>
-    <string name="direct_tip">VD-TUN checks the direct path in each network: where it works, traffic goes straight to Italy (faster), where it freezes or breaks, through Russia. Turn off to always go through Russia.</string>
+    <string name="direct_tip">VD-TUN checks the direct path in each network: where it works, traffic goes straight to Italy (faster), where it freezes or breaks, through Russia. Where it is closed, the server in Italy tries to connect to your phone itself, about a minute after you connect. Turn off to always go through Russia.</string>
     <string name="no_profile">No profile yet</string>
     <string name="no_profile_how">Copy your profile link, then tap “Paste profile link” — or open the link on this phone.</string>
     <string name="off">Off</string>

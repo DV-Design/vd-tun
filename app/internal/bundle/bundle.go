@@ -27,6 +27,16 @@ type Variant struct {
 	Prior   []float64       `json:"prior"`
 	SingBox json.RawMessage `json:"singbox"`
 	Xray    json.RawMessage `json:"xray"`
+	Via     *Via            `json:"via,omitempty"` // 0.4.0: the way to the server is our own carrier; older apps see no core and skip it
+}
+
+// Via: an outbound whose connection goes through a carrier of the app instead of straight to its server.
+type Via struct {
+	Kind    string          `json:"kind"`          // "call": looks like a video call; "back": the server connects to us
+	Addr    string          `json:"addr"`          // call: "ip:port"; back: the signalling service, asked through the VPN
+	SNI     string          `json:"sni,omitempty"` // call
+	Key     string          `json:"key"`           // base64
+	SingBox json.RawMessage `json:"singbox"`       // the outbound; the app fills in server and port
 }
 
 func (v *Variant) Has(tag string) bool {
@@ -40,6 +50,9 @@ func (v *Variant) Has(tag string) bool {
 
 func (v *Variant) HasCore(core string) bool {
 	var raw json.RawMessage
+	if v.Via != nil {
+		return core == "singbox" && len(v.Via.SingBox) > 0
+	}
 	if core == "singbox" {
 		raw = v.SingBox
 	} else {

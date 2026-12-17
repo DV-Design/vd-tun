@@ -14,6 +14,11 @@ Desktop (macOS, Windows) and Android.
 - **Direct paths, automatically.** In each network the app checks whether the direct path to the exit works
   and uses it where it does; where it freezes or breaks, traffic goes through the entry server. A switch turns
   direct paths off entirely.
+- **Reserve path and channel boost (0.4.0).** The reserve path looks like a video call over TURN/TLS. The boost starts
+  in the background while the ordinary VPN already works: the exit server connects to the device, or the device
+  opens a "call" over UDP (STUN checks, RTP-looking packets, QUIC inside) with keys received through the VPN. New
+  connections then go straight to the exit; when the boost stops, they go through the entry server again. The server
+  side is not in this repository. 0.4.0 is released for Android only. Not tested inside Russia yet.
 - **Sites through the tunnel.** Russian traffic goes direct, except for chosen sites that must go through
   the tunnel. Their list comes in the signed profile (`vpn_domains`), so it changes without a new app version.
 - **Settings from the profile.** The resolver asked through the tunnel (`dns`), the Russian zones and the
@@ -43,6 +48,7 @@ Desktop (macOS, Windows) and Android.
 | `app/internal/bundle`, `profile` | signed profiles, profile links |
 | `app/internal/update`, `version` | self-update: signed manifest, verified download; the app version |
 | `app/internal/tunhelper` | macOS root helper for whole-computer mode (Unix socket, one user) |
+| `app/vdcall` | client side of the reserve path and of the boost |
 | `app/mobile` | Go library for Android (gomobile) |
 | `app/cmd/tunnelgui` | desktop app with tray and window |
 | `app/cmd/tunnelapp` | headless controller |

@@ -22,7 +22,7 @@ import (
 // ---- fake core: a SOCKS5 server whose "upstream" is scripted
 
 type fakeCore struct {
-	mode    string // ok, dead, freeze, echo, slow
+	mode    string // ok, dead, freeze, echo, slow, mute
 	delay   time.Duration
 	ln      net.Listener
 	accepts atomic.Int32
@@ -66,6 +66,10 @@ func (fc *fakeCore) serve(c net.Conn) {
 		return
 	}
 	br := bufio.NewReader(c)
+	if fc.mode == "mute" { // takes the connection and never says a word
+		io.Copy(io.Discard, br)
+		return
+	}
 	h := make([]byte, 3)
 	if _, err := io.ReadFull(br, h); err != nil {
 		return
@@ -559,5 +563,56 @@ func TestDirectHostsSkipThePaths(t *testing.T) {
 	defer c.Close()
 	if n, _ := readAll(c, 5*time.Second); n != full || len(dialed) != 1 {
 		t.Fatalf("%d bytes, dialed %v", n, dialed)
+	}
+}
+
+// A path whose core never answers must not hold back the one that did.
+func TestMuteLoserDoesNotDelayWinner(t *testing.T) {
+	h := newHarness(t, map[string]*fakeCore{"mute": startCore(t, "mute", 0), "ok": startCore(t, "ok", 50*time.Millisecond)}, nil)
+	t0 := time.Now()
+	c := h.socks(t, "example.com", 443, clientHello)
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(8 * time.Second))
+	if _, err := c.Read(make([]byte, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(t0); d > 2*time.Second {
+		t.Fatalf("the winner waited %s for the loser", d)
+	}
+}
+
+// An app that stops reading (a paused film) stops the path in the middle of a record: nobody's fault.
+func TestSlowAppIsNotAFreeze(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		io.ReadFull(c, make([]byte, 3))
+		c.Write([]byte{5, 0})
+		c.Read(make([]byte, 300))
+		c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+		c.Read(make([]byte, 300))
+		all := bytes.Repeat(record(16000), 3000) // ~48 MB, more than the buffers on the way hold
+		for len(all) > 0 {                       // in pieces that never end where a record does
+			n := min(10007, len(all))
+			if _, err := c.Write(all[:n]); err != nil {
+				return
+			}
+			all = all[n:]
+		}
+	}()
+	h := newHarness(t, map[string]*fakeCore{"a": {ln: ln}}, nil)
+	c := h.socks(t, "example.com", 443, clientHello)
+	defer c.Close()
+	time.Sleep(2500 * time.Millisecond) // Stall is 0.7 s here
+	if n := h.f.Freezes.Load(); n != 0 {
+		t.Fatalf("a slow app was taken for a freeze (%d)", n)
+	}
+	if n, _ := io.Copy(io.Discard, c); n < 3000*16005 {
+		t.Fatalf("the rest did not come: %d", n)
 	}
 }

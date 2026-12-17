@@ -46,6 +46,7 @@ func main() {
 	importLink := flag.String("import", "", "add the profile behind this link (vdtun://add?u=... or https URL), then run")
 	flag.StringVar(&c.Mode, "mode", "off", "off (apps use the port), proxy (system proxy), tun (whole computer, admin)")
 	flag.Parse()
+	c.External = c.Mode == "off" // the apps use the port themselves
 	log.SetFlags(log.Ltime)
 
 	var err error

@@ -388,6 +388,9 @@ func onReady() {
 		mOpen.SetTitle(i18n.T("open_window"))
 		mQuit.SetTitle(i18n.T("quit"))
 		title, _ := s["title"].(string)
+		if b, _ := s["boost"].(bool); b {
+			title += " · " + i18n.T("boost_on")
+		}
 		head.SetTitle(short(title, 60))
 		systray.SetTooltip(i18n.T("app") + ": " + title)
 		if on, _ := s["connected"].(bool); on {

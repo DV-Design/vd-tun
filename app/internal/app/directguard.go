@@ -182,6 +182,8 @@ func (a *App) guardLoop(ctx context.Context) {
 			}
 		} else if !a.Sel.DirectChecked(nid) && time.Since(a.guardLast()) >= guardUnchecked {
 			a.startCheck(nid, "new network") // direct paths stay last until this finds them working
+		} else if _, rated := a.Sel.DirectFast(nid); !rated && time.Since(a.guardLast()) >= guardUnchecked {
+			a.startCheck(nid, "speed") // known from before 0.4.0: compare the speed once
 		}
 	}
 }
@@ -198,7 +200,7 @@ func (a *App) checkDirect(nid, why string) {
 		return
 	}
 	var direct []selector.Variant
-	exclude := map[string]bool{}
+	exclude := a.notRU()
 	for _, v := range a.Sel.Variants() {
 		if v.Has("direct-foreign") {
 			exclude[v.ID] = true
@@ -229,12 +231,15 @@ func (a *App) checkDirect(nid, why string) {
 		}
 	}
 	directOK, ruOK, froze := false, false, false
+	var directMbps, ruMbps float64
 	for i := 0; i < n; i++ {
 		o := <-ch
 		if o.ru {
-			ruOK = o.r.OK
+			ruOK, ruMbps = o.r.OK, o.r.Mbps
 		} else {
-			directOK = directOK || o.r.OK
+			if o.r.OK {
+				directOK, directMbps = true, max(directMbps, o.r.Mbps)
+			}
 			froze = froze || o.r.Froze
 		}
 	}
@@ -246,6 +251,7 @@ func (a *App) checkDirect(nid, why string) {
 	switch {
 	case directOK:
 		a.Sel.ClearDirectDown(nid)
+		a.Sel.SetDirectFast(nid, !ruOK || directMbps >= boostRatio*ruMbps)
 		if down {
 			Logf("direct check (%s): direct paths work in this network", why)
 		}
