@@ -18,7 +18,9 @@ Desktop (macOS, Windows) and Android.
   in the background while the ordinary VPN already works: the exit server connects to the device, or the device
   opens a "call" over UDP (STUN checks, RTP-looking packets, QUIC inside) with keys received through the VPN. New
   connections then go straight to the exit; when the boost stops, they go through the entry server again. The server
-  side is not in this repository. 0.4.0 is released for Android only. Not tested inside Russia yet.
+  side is not in this repository. On macOS the
+  boost is the "call" only; on Windows neither the reserve path nor the boost is used yet, as they have not been tried
+  on a real computer. Not tested inside Russia yet.
 - **Sites through the tunnel.** Russian traffic goes direct, except for chosen sites that must go through
   the tunnel. Their list comes in the signed profile (`vpn_domains`), so it changes without a new app version.
 - **Settings from the profile.** The resolver asked through the tunnel (`dns`), the Russian zones and the

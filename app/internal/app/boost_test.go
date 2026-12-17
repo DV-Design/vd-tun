@@ -1,8 +1,11 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"tunnelapp/internal/bundle"
 )
 
 func TestCallRest(t *testing.T) {
@@ -28,7 +31,23 @@ func TestCallRest(t *testing.T) {
 }
 
 func TestBoostWays(t *testing.T) {
-	if w := boostWays(wayCall); w[0] != wayCall || len(w) != 2 {
-		t.Fatal(w)
+	for _, c := range []struct{ liked, system, want string }{
+		{"", "android", "back call"}, {wayCall, "android", "call back"}, {"", "darwin", "call"}, {wayCall, "darwin", "call"},
+	} {
+		if got := strings.Join(boostWays(c.liked, c.system), " "); got != c.want {
+			t.Errorf("%s, liked %q: %s, want %s", c.system, c.liked, got, c.want)
+		}
+	}
+}
+
+func TestUsable(t *testing.T) {
+	vs := []bundle.Variant{{ID: "ru"}, {ID: "ru-call", Via: &bundle.Via{}}, {ID: "it"}, {ID: "it-boost", Via: &bundle.Via{}}}
+	if got := usable(vs, "windows"); len(got) != 2 || got[0].ID != "ru" || got[1].ID != "it" {
+		t.Error(got)
+	}
+	for _, s := range []string{"darwin", "android", "linux"} {
+		if len(usable(vs, s)) != 4 {
+			t.Error(s)
+		}
 	}
 }

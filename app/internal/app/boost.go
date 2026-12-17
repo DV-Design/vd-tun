@@ -254,7 +254,7 @@ func (a *App) boostLoop(ctx context.Context) {
 		}
 		var worked bool
 		var err error
-		for _, way := range boostWays(liked[nid]) {
+		for _, way := range boostWays(liked[nid], runtime.GOOS) {
 			worked, err = a.boostOnce(ctx, c, nid, way, func() { liked[nid] = way })
 			if ctx.Err() != nil {
 				return
@@ -295,12 +295,31 @@ const (
 	wayCall = "call" // the copy of a call over UDP
 )
 
-// boostWays: what to try in this network, in order. The kernel of macOS does not wait long enough for the server.
-func boostWays(liked string) []string {
-	if liked == wayCall || runtime.GOOS == "darwin" {
+// boostWays: what to try in this network, in order. On a Mac only the call: its kernel does not wait long enough for the
+// server's connection.
+func boostWays(liked, system string) []string {
+	switch {
+	case system == "darwin":
+		return []string{wayCall}
+	case liked == wayCall:
 		return []string{wayCall, wayBack}
 	}
 	return []string{wayBack, wayCall}
+}
+
+// usable leaves out what has not been seen working on this system. Windows: our own carriers have never run on a real
+// computer, so it keeps the ordinary paths (the direct one among them) until they have.
+func usable(vs []bundle.Variant, system string) []bundle.Variant {
+	if system != "windows" {
+		return vs
+	}
+	var out []bundle.Variant
+	for _, v := range vs {
+		if v.Via == nil {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // boostOnce prepares the connection, uses it while it is good and says why it ended

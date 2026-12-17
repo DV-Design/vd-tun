@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,6 +167,7 @@ func (a *App) loadBundle() (*bundle.Payload, error) {
 	if err := os.WriteFile(a.bpath, bestRaw, 0o600); err != nil {
 		return nil, err
 	}
+	best.Variants = usable(best.Variants, runtime.GOOS)
 	Logf("bundle v%d for %s: %d variants", best.Version, best.User, len(best.Variants))
 	return best, nil
 }
@@ -631,6 +633,7 @@ func (a *App) refresh(reason string) {
 }
 
 func (a *App) apply(pl *bundle.Payload, raw []byte) error {
+	pl.Variants = usable(pl.Variants, runtime.GOOS)
 	vs, err := a.Cores.Restart(pl.Variants)
 	if err != nil {
 		// the new set does not validate: go back to the old one
