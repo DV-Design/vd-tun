@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +18,7 @@ import (
 	"tunnelapp/internal/version"
 )
 
-// Anonymous summary (on by default since 0.3.11; the switch is in the advanced settings): per kind of network and per path, how many checks passed or
+// Anonymous summary (always on since 0.4.4, no switch: the user decided the service needs it; before that on by default with a switch): per kind of network and per path, how many checks passed or
 // failed, how long they took, how many flows froze and how many races every path lost. It tells us how the paths work
 // in real Russian networks, which our own checks from a datacenter cannot see.
 // Never in it: addresses, sites, network names or ids, the profile token. On a phone the kind of a mobile network is
@@ -33,7 +31,6 @@ const (
 	reportCheck   = 5 * time.Minute
 	reportPath    = "/vdtun-report"
 	reportMaxRows = 200
-	shareFile     = "share_stats"
 	sentFile      = "share_sent" // its modification time = the last summary sent
 )
 
@@ -158,42 +155,8 @@ func reportOS() string {
 	return runtime.GOOS
 }
 
-// ShareStatsIn: whether the anonymous summary is sent: yes, unless the user turned it off; kept in the state folder, so
-// the choice can be made while the app is not running.
-func ShareStatsIn(dir string) bool {
-	b, err := os.ReadFile(filepath.Join(dir, shareFile))
-	if err != nil {
-		return errors.Is(err, os.ErrNotExist) // the choice cannot be read: do not send
-	}
-	return strings.TrimSpace(string(b)) != "off"
-}
-
-func SetShareStatsIn(dir string, on bool) {
-	v := "off\n"
-	if on {
-		v = "on\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, shareFile), []byte(v), 0o600); err != nil {
-		Logf("anonymous summary: the choice was not saved: %v", err)
-	}
-}
-
-func (a *App) ShareStats() bool { return ShareStatsIn(a.dir) }
-
-func (a *App) SetShareStats(on bool) {
-	SetShareStatsIn(a.dir, on)
-	if !on {
-		a.rep.take("") // what was gathered so far is dropped, not sent later
-	}
-	Logf("anonymous summary: %v", on)
-}
-
 func (a *App) reportLoop(ctx context.Context) {
 	for sleep(ctx, reportCheck) {
-		if !a.ShareStats() {
-			a.rep.take("")
-			continue
-		}
 		if a.reportDue() {
 			a.sendReport(ctx)
 		}

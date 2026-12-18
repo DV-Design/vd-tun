@@ -184,12 +184,6 @@ func uiHandler() http.Handler {
 				x.SetAllowDirect(in.On)
 				savePrefs()
 			}
-		case "stats":
-			if x, _ := cur(); x != nil {
-				x.SetShareStats(in.On)
-			} else {
-				app.SetShareStatsIn(dir, in.On)
-			}
 		case "lang":
 			language(in.Lang)
 		case "import":
@@ -291,7 +285,7 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 var uiKeys = []string{"connected", "disconnected", "connect", "disconnect", "add_title", "add_hint", "link_ph", "paste",
 	"add", "adding", "settings", "mode", "mode_proxy", "mode_proxy_tip", "mode_tun", "mode_tun_tip", "direct",
-	"direct_tip", "advanced", "stats", "stats_tip", "language", "lang_auto", "update_profile", "change_profile", "open_folder", "retry", "quit",
+	"direct_tip", "advanced", "language", "lang_auto", "update_profile", "change_profile", "open_folder", "retry", "quit",
 	"close_hint", "close_hint_mac", "quit_confirm", "profile", "run_admin", "tun_short", "boost_on", "download", "upload", "total", "session"}
 
 var connAt atomic.Int64 // when the current session started (unix seconds), 0: not connected
@@ -303,7 +297,7 @@ func uiStatus() map[string]interface{} {
 	}
 	p := loadPrefs()
 	s := map[string]interface{}{"t": t, "gen": winGen.Load(), "os": runtime.GOOS, "version": i18n.T("version", version.Version), "lang": langPref, "lang_ui": i18n.Lang(),
-		"on_mode": onMode(p), "info": curInfo(), "msg": msg(), "stats": app.ShareStatsIn(dir)}
+		"on_mode": onMode(p), "info": curInfo(), "msg": msg()}
 	x, err := cur()
 	if x == nil {
 		s["running"] = false

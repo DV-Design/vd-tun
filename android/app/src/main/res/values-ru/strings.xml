@@ -23,8 +23,6 @@
     <string name="notif_on">VD-TUN включён</string>
     <string name="vpn_denied">Разрешение на VPN не дано</string>
     <string name="advanced">Дополнительные настройки</string>
-    <string name="stats">Отправлять анонимную сводку</string>
-    <string name="stats_tip">Раз в 6 часов сообщает, как работала связь у вашего оператора. Без адресов, сайтов и названий сетей. Помогает улучшать связь для всех.</string>
     <string name="connected">Подключено</string>
     <string name="connecting">Подключение…</string>
     <string name="tap_connect">Нажмите, чтобы подключиться</string>

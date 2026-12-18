@@ -174,25 +174,6 @@ func SetAllowDirect(on bool) {
 	}
 }
 
-// ShareStats / SetShareStats: whether the anonymous summary is sent: on unless the user turned it off (see app/report.go); works while stopped.
-func ShareStats() bool {
-	mu.Lock()
-	d := dir
-	mu.Unlock()
-	return app.ShareStatsIn(d)
-}
-
-func SetShareStats(on bool) {
-	mu.Lock()
-	x, d := a, dir
-	mu.Unlock()
-	if x != nil {
-		x.SetShareStats(on)
-	} else {
-		app.SetShareStatsIn(d, on)
-	}
-}
-
 // SetNetwork: the system's idea of the current network (Wi-Fi name or operator); learning is kept per network.
 func SetNetwork(id, label string) { netid.Set(id, label) }
 

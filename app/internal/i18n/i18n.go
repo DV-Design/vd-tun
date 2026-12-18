@@ -83,8 +83,6 @@ var strs = map[string]map[string]string{
 	"direct":         {EN: "Speed boost", RU: "Ускорение"},
 	"direct_tip":     {EN: "Turns on by itself whenever possible. Turn it off only if the connection is unstable.", RU: "Включается само, когда это возможно. Выключайте, только если связь работает нестабильно."},
 	"advanced":       {EN: "Advanced", RU: "Дополнительно"},
-	"stats":          {EN: "Send an anonymous summary", RU: "Отправлять анонимную сводку"},
-	"stats_tip":      {EN: "Every 6 hours it reports how well the connection worked on your operator. No addresses, sites or network names. Helps improve the connection for everyone.", RU: "Раз в 6 часов сообщает, как работала связь у вашего оператора. Без адресов, сайтов и названий сетей. Помогает улучшать связь для всех."},
 	"status_page":    {EN: "Status page", RU: "Страница состояния"},
 	"folder":         {EN: "Settings folder", RU: "Папка настроек"},
 	"language":       {EN: "Language / Язык", RU: "Язык / Language"},

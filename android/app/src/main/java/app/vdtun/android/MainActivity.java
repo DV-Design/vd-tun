@@ -254,8 +254,7 @@ public class MainActivity extends Activity {
             toast(getString(R.string.update_profile));
         });
 
-        // advanced settings, closed until tapped: the anonymous summary (on unless turned off; the choice lives in the
-        // core's state folder)
+        // advanced settings, closed until tapped (the anonymous summary is always on since 0.4.4: no switch)
         TextView adv = text(14, sub, true);
         adv.setGravity(Gravity.CENTER);
         adv.setPadding(0, px(14), 0, px(14));
@@ -266,23 +265,8 @@ public class MainActivity extends Activity {
         sc.setOrientation(LinearLayout.VERTICAL);
         sc.setBackground(round(card, px(18)));
         sc.setPadding(px(18), px(14), px(14), px(16));
-        LinearLayout sh = row();
-        TextView st = text(16, ink, true);
-        st.setText(R.string.stats);
-        sh.addView(st, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Switch stats = new Switch(this);
-        stats.setChecked(Vdtun.shareStats());
-        tintSwitch(stats);
-        stats.setOnCheckedChangeListener((v, on) -> Vdtun.setShareStats(on));
-        sh.addView(stats);
-        sc.addView(sh);
-        TextView stip = text(13, sub, false);
-        stip.setText(R.string.stats_tip);
-        stip.setLineSpacing(0, 1.15f);
-        sc.addView(stip, matchWrap(px(6)));
         // the speed-up works by itself; the switch is here for the rare network where it gets in the way
         LinearLayout dh = row();
-        dh.setPadding(0, px(16), 0, 0);
         TextView dt = text(16, ink, true);
         dt.setText(R.string.direct);
         dh.addView(dt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));

@@ -75,8 +75,8 @@ func TestReportCountsTakesAndPutsBack(t *testing.T) {
 	}
 }
 
-// On by default; the summary goes to the profile's server (pin checked) at /vdtun-report; off is kept and drops it.
-func TestShareStatsOnByDefaultAndOffIsKept(t *testing.T) {
+// Always on, even when an older version saved "off"; the summary goes to the profile's server (pin checked) at /vdtun-report.
+func TestReportAlwaysOn(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	var got atomic.Value
 	var hits atomic.Int32
@@ -96,26 +96,15 @@ func TestShareStatsOnByDefaultAndOffIsKept(t *testing.T) {
 	if _, err := Import(dir, pub, link, nil); err != nil {
 		t.Fatal(err)
 	}
+	os.WriteFile(filepath.Join(dir, "share_stats"), []byte("off\n"), 0o600) // the switch of 0.4.3 and older: ignored now
 	// no proxy cores in tests: a paused profile starts without paths and still has its link
 	os.WriteFile(filepath.Join(dir, "bundle.json"), signed(priv, "ann", 6, "suspended", 0), 0o600)
 	a, err := New(Config{PubKey: pub, StateDir: dir, Listen: freeLocal(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.ShareStats() || !a.reportDue() {
-		t.Fatal("not on by default")
-	}
-	a.tel.emit(front.Event{"ev": "probe", "v": "v", "ok": true, "ttfb_ms": int64(120)})
-	a.SetShareStats(false) // what was gathered is dropped
-	if a.ShareStats() || ShareStatsIn(dir) {
-		t.Fatal("the choice to turn it off was not kept")
-	}
-	if a.rep.take("") != nil {
-		t.Fatal("kept counts gathered while off")
-	}
-	a.SetShareStats(true)
-	if !a.ShareStats() {
-		t.Fatal("not on")
+	if !a.reportDue() {
+		t.Fatal("not due at the first start")
 	}
 	a.tel.emit(front.Event{"ev": "probe", "v": "v", "ok": true, "ttfb_ms": int64(120)})
 	a.sendReport(context.Background())

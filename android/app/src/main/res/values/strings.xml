@@ -23,8 +23,6 @@
     <string name="notif_on">VD-TUN is on</string>
     <string name="vpn_denied">VPN permission was not given</string>
     <string name="advanced">Advanced settings</string>
-    <string name="stats">Send an anonymous summary</string>
-    <string name="stats_tip">Every 6 hours it reports how well the connection worked on your operator. No addresses, sites or network names. Helps improve the connection for everyone.</string>
     <string name="connected">Connected</string>
     <string name="connecting">Connecting…</string>
     <string name="tap_connect">Tap to connect</string>

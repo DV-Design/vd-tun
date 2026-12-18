@@ -84,7 +84,6 @@ footer button{background:none;border:0;color:var(--red);cursor:pointer;font-size
   <div class="row"><button class="sec" id="updateb"></button><button class="sec" id="changeb"></button></div>
   <div class="row"><button class="sec" id="folderb"></button></div>
   <details id="adv" style="margin-top:14px"><summary id="t_advanced"></summary>
-    <label class="opt"><input type="checkbox" id="share"><span><b id="t_stats"></b><small id="t_stats_tip"></small></span></label>
     <label class="opt"><input type="checkbox" id="direct"><span><b id="t_direct"></b><small id="t_direct_tip"></small></span></label>
   </details>
   <div class="sub" id="ver" style="margin-top:8px"></div>
@@ -98,7 +97,7 @@ function $(i){return document.getElementById(i)}
 function api(p,b){return fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json','X-VDTUN':'1'},body:JSON.stringify(b||{})})
  .then(function(r){return r.json()}).then(function(j){load();return j})}
 function txt(i,k){var e=$(i);if(e)e.textContent=T[k]||''}
-function labels(){['add_title','add_hint','settings','mode','mode_proxy','mode_proxy_tip','mode_tun','mode_tun_tip','direct','direct_tip','advanced','stats','stats_tip','language','lang_auto','download','upload','boost_on']
+function labels(){['add_title','add_hint','settings','mode','mode_proxy','mode_proxy_tip','mode_tun','mode_tun_tip','direct','direct_tip','advanced','language','lang_auto','download','upload','boost_on']
  .forEach(function(k){txt('t_'+k,k)});
  $('t_close_hint').textContent=S.os=='darwin'?T.close_hint_mac:T.close_hint;
  $('link').placeholder=T.link_ph;$('pasteb').textContent=T.paste;$('addb').textContent=busy?T.adding:T.add;
@@ -130,7 +129,7 @@ function render(){
  var t=document.querySelector('input[value=tun]');t.disabled=!S.can_tun;$('tunopt').className='opt'+(S.can_tun?'':' dis');
  $('t_mode_tun_tip').textContent=S.can_tun?T.mode_tun_tip:(T.tun_short+' — '+(S.tun_why||''));
  var ab=$('adminb');ab.hidden=!S.can_elevate;ab.textContent=S.elevate_text||T.run_admin;
- $('direct').checked=!!S.direct;$('direct').disabled=!S.running;$('share').checked=!!S.stats;$('lang').value=S.lang||'auto';
+ $('direct').checked=!!S.direct;$('direct').disabled=!S.running;$('lang').value=S.lang||'auto';
  $('updateb').disabled=!S.running;
  var u=S.upd;$('updcard').hidden=!u;$('ver').textContent=S.version||'';
  if(u){$('updtext').textContent=u.text;$('updb').textContent=u.button;$('updb').hidden=!!u.busy;show('upderr',u.error)}}
@@ -150,7 +149,6 @@ $('adminb').onclick=function(){api('elevate')};
 $('folderb').onclick=function(){api('folder')};
 document.querySelectorAll('input[name=mode]').forEach(function(r){r.onchange=function(){api('mode',{mode:r.value})}});
 $('direct').onchange=function(){api('direct',{on:$('direct').checked})};
-$('share').onchange=function(){api('stats',{on:$('share').checked})};
 $('lang').onchange=function(){api('lang',{lang:$('lang').value})};
 $('quitb').onclick=function(){if(confirm(T.quit_confirm))api('quit').then(function(){window.close()},function(){window.close()})};
 load();setInterval(load,2000);
