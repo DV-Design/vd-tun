@@ -32,9 +32,9 @@ type Variant struct {
 
 // Via: an outbound whose connection goes through a carrier of the app instead of straight to its server.
 type Via struct {
-	Kind    string          `json:"kind"`          // "call": looks like a video call; "back": the server connects to us
+	Kind    string          `json:"kind"`          // "call": looks like a video call; "back": the server connects to us; "sklad": a cloud storage
 	Addr    string          `json:"addr"`          // call: "ip:port"; back: the signalling service, asked through the VPN
-	SNI     string          `json:"sni,omitempty"` // call
+	SNI     string          `json:"sni,omitempty"` // call, sklad
 	Key     string          `json:"key"`           // base64
 	SingBox json.RawMessage `json:"singbox"`       // the outbound; the app fills in server and port
 }

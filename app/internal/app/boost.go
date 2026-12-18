@@ -4,6 +4,9 @@ package app
 //
 // "call": a reserve path to the relay that looks like a video call. The selector takes it when the usual paths fail.
 //
+// "sklad": a reserve path to the relay that looks like the sync client of a cloud storage (package
+// sklad); also taken when the usual paths fail.
+//
 // "back": the boost. The computer works through the usual paths from the first second. In the background it asks the
 // server in Italy, through them, to connect to it (see vdcall/reverse.go); that takes a little over a minute. When the
 // (When that cannot be done in this network, the copy of a call over UDP is tried, see vdcall/rtc.go.) When the
@@ -27,6 +30,7 @@ import (
 	"tunnelapp/internal/bundle"
 	"tunnelapp/internal/front"
 	"tunnelapp/internal/sysbin"
+	"tunnelapp/sklad"
 	"tunnelapp/vdcall"
 )
 
@@ -126,7 +130,7 @@ func (a *App) setCarriers(vs []bundle.Variant) {
 			continue
 		}
 		key, err := base64.StdEncoding.DecodeString(v.Via.Key)
-		if _, _, e := net.SplitHostPort(v.Via.Addr); err != nil || e != nil || len(key) < 16 || (v.Via.Kind != "call" && v.Via.Kind != "back") {
+		if _, _, e := net.SplitHostPort(v.Via.Addr); err != nil || e != nil || len(key) < 16 || (v.Via.Kind != "call" && v.Via.Kind != "back" && v.Via.Kind != "sklad") {
 			Logf("variant %s: bad carrier settings", v.ID)
 			continue
 		}
@@ -142,6 +146,9 @@ func (a *App) setCarriers(vs []bundle.Variant) {
 		c := &carrier{id: v.ID, via: *v.Via, key: key, ln: ln}
 		if c.via.Kind == "call" {
 			c.set(&vdcall.Client{Addr: c.via.Addr, SNI: c.via.SNI, Secret: key, Hang: 30 * time.Second, Log: a.callLog("call")})
+		}
+		if c.via.Kind == "sklad" { // looks like the sync client of a cloud storage (package sklad)
+			c.set(&sklad.Client{Base: "https://" + c.via.SNI, Addr: c.via.Addr, SNI: c.via.SNI, Key: sklad.DeriveKey(key), Logf: a.callLog("sklad")})
 		}
 		go c.serve()
 		keep[v.ID] = c
@@ -315,7 +322,7 @@ func usable(vs []bundle.Variant, system string) []bundle.Variant {
 	}
 	var out []bundle.Variant
 	for _, v := range vs {
-		if v.Via == nil {
+		if v.Via == nil || v.Via.Kind == "sklad" { // sklad: an ordinary TLS connection, no socket tricks
 			out = append(out, v)
 		}
 	}

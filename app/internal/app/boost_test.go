@@ -41,12 +41,13 @@ func TestBoostWays(t *testing.T) {
 }
 
 func TestUsable(t *testing.T) {
-	vs := []bundle.Variant{{ID: "ru"}, {ID: "ru-call", Via: &bundle.Via{}}, {ID: "it"}, {ID: "it-boost", Via: &bundle.Via{}}}
-	if got := usable(vs, "windows"); len(got) != 2 || got[0].ID != "ru" || got[1].ID != "it" {
+	vs := []bundle.Variant{{ID: "ru"}, {ID: "ru-call", Via: &bundle.Via{Kind: "call"}}, {ID: "it"}, {ID: "it-boost", Via: &bundle.Via{Kind: "back"}},
+		{ID: "ru-sklad", Via: &bundle.Via{Kind: "sklad"}}}
+	if got := usable(vs, "windows"); len(got) != 3 || got[0].ID != "ru" || got[1].ID != "it" || got[2].ID != "ru-sklad" {
 		t.Error(got)
 	}
 	for _, s := range []string{"darwin", "android", "linux"} {
-		if len(usable(vs, s)) != 4 {
+		if len(usable(vs, s)) != 5 {
 			t.Error(s)
 		}
 	}
