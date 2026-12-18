@@ -25,9 +25,12 @@ Desktop (macOS, Windows) and Android.
   TLS connection with a short single-packet hello, HTTP/2, data in upload (PUT) and long-poll download (GET) requests
   of a few megabytes, an HMAC token in each request; smux inside carries the device's connections. The site on the
   same name is an ordinary storage login page to anybody else. Every user has a key of their own, made from a master
-  key and the user's name, so one user can be switched off without touching the others. Like the call, it is used only
-  when the ordinary paths fail; it also runs on Windows (a plain TLS connection, no socket tricks), though not tried on
-  a real PC yet. The client side is `app/sklad`; the server side is not in this repository.
+  key and the user's name, so one user can be switched off without touching the others. Since 0.4.6 it is
+  the second path in line: it joins a connection's race as soon as the first wave of ordinary paths has failed, is
+  checked at the start, in a new network and then once an hour, and hangs up after 90 seconds without connections. smux
+  version 2 gives every connection its own window, so one slow download no longer holds the others. It also runs on
+  Windows (a plain TLS connection, no socket tricks), though not tried on a real PC yet. The client side is `app/sklad`;
+  the server side is not in this repository.
 - **Sites through the tunnel.** Russian traffic goes direct, except for chosen sites that must go through
   the tunnel. Their list comes in the signed profile (`vpn_domains`), so it changes without a new app version.
 - **Settings from the profile.** The resolver asked through the tunnel (`dns`), the Russian zones and the

@@ -110,7 +110,8 @@ func (m *Manager) Assign(vs []bundle.Variant) []*selector.Variant {
 		}
 		port := m.freePort(m.BasePort+i, used)
 		used[port] = true
-		sv := &selector.Variant{ID: v.ID, Tags: v.Tags, Port: port, Core: core, Via: v.Via != nil}
+		sv := &selector.Variant{ID: v.ID, Tags: v.Tags, Port: port, Core: core, Via: v.Via != nil,
+			Second: v.Via != nil && v.Via.Kind == "sklad"}
 		if len(v.Prior) == 2 {
 			sv.Prior = [2]float64{v.Prior[0], v.Prior[1]}
 		}

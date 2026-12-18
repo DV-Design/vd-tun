@@ -24,6 +24,9 @@ type Variant struct {
 	Port  int
 	Core  string
 	Via   bool // through one of the app's own carriers
+	// Second (0.4.6): the first reserve. It joins the race as soon as the first wave of a connection has failed, goes
+	// before the other reserves, and is checked now and then, so that its state in a network is known beforehand.
+	Second bool
 }
 
 func (v *Variant) Has(t string) bool {
@@ -82,13 +85,14 @@ type Selector struct {
 	order    []string
 	nets     map[string]*Net
 	path     string
-	boost    bool // the connection made by the server is up and checked
+	boost    bool               // the connection made by the server is up and checked
+	checked  map[string]float64 // network + second path -> its last check
 }
 
 func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
 func New(vs []*Variant, p Policy, statePath string) *Selector {
-	s := &Selector{Policy: p, nets: map[string]*Net{}, path: statePath}
+	s := &Selector{Policy: p, nets: map[string]*Net{}, path: statePath, checked: map[string]float64{}}
 	s.SetVariants(vs)
 	s.load()
 	return s
@@ -461,6 +465,9 @@ func (s *Selector) tiersLocked(nid string, exclude map[string]bool) [3][]string 
 			x *= s.Policy.FreezePenalty
 		case v.Has("reserve"): // only when the usual paths fail
 			tier = 1
+			if v.Second {
+				x += 1 // before the other reserves and the paths that freeze
+			}
 		case s.leadsLocked(nid, v):
 			x += 1
 		}
@@ -491,6 +498,19 @@ func (s *Selector) Wave(nid string, k int, exclude map[string]bool) []string {
 	return nil
 }
 
+// Second: the first reserve, if it may be tried now; the race takes it along after its first wave.
+func (s *Selector) Second(nid string, tried map[string]bool) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range s.order {
+		v := s.variants[id]
+		if v.Second && !tried[id] && s.allowed(v) && s.arm(nid, id).CoolUntil <= now() && !s.frozeRecentlyLocked(nid, id) {
+			return id
+		}
+	}
+	return ""
+}
+
 func (s *Selector) Exhausted(nid string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -508,6 +528,25 @@ func (s *Selector) Exhausted(nid string) bool {
 	return any
 }
 
+// The second path is checked rarely: every check is a login to the "storage" that the operator can see.
+const (
+	SecondEvery = time.Hour
+	SecondForce = 10 * time.Minute // at the start and in a new network, but not again and again when networks alternate
+)
+
+// secondDueLocked also notes the check.
+func (s *Selector) secondDueLocked(nid, id string, force bool) bool {
+	every, t, k := SecondEvery, now(), nid+" "+id
+	if force {
+		every = SecondForce
+	}
+	if t-math.Max(s.checked[k], s.arm(nid, id).LastOK) < every.Seconds() {
+		return false
+	}
+	s.checked[k] = t
+	return true
+}
+
 // NeedsProbe lists allowed variants without a success within the probe interval (all if force).
 func (s *Selector) NeedsProbe(nid string, force bool) []*Variant {
 	s.mu.Lock()
@@ -516,6 +555,12 @@ func (s *Selector) NeedsProbe(nid string, force bool) []*Variant {
 	tn := now()
 	for _, id := range s.order {
 		v := s.variants[id]
+		if s.allowed(v) && v.Second {
+			if s.secondDueLocked(nid, id, force) {
+				out = append(out, v)
+			}
+			continue
+		}
 		if !s.allowed(v) || v.Via { // checked by their own means; a probe would start a call
 			continue
 		}

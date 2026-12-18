@@ -39,6 +39,28 @@ type Client struct {
 	mu     sync.Mutex
 	mux    *smux.Session
 	closed bool
+	last   time.Time     // a connection was last asked for
+	idle   time.Duration // hang up after so long without connections (0 = 90 s)
+	oldMux bool          // speak as the apps up to 0.4.5 did (tests)
+}
+
+// hangUp: a client with nothing to sync hangs up; the next connection logs in again.
+func (c *Client) hangUp(mux *smux.Session, idleClose time.Duration) {
+	for !mux.IsClosed() {
+		time.Sleep(idleClose / 6)
+		c.mu.Lock()
+		if mux.NumStreams() > 0 {
+			c.last = time.Now()
+		}
+		idle := time.Since(c.last) > idleClose
+		if idle && c.mux == mux {
+			c.mux = nil
+		}
+		c.mu.Unlock()
+		if idle {
+			mux.Close()
+		}
+	}
 }
 
 func (c *Client) dialTLS(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
@@ -77,7 +99,7 @@ func (c *Client) dialTLS(ctx context.Context, network, addr string, _ *tls.Confi
 
 func (c *Client) init() {
 	c.once.Do(func() {
-		c.hc = &http.Client{Transport: &http2.Transport{DialTLSContext: c.dialTLS, ReadIdleTimeout: 0}}
+		c.hc = &http.Client{Transport: &http2.Transport{DialTLSContext: c.dialTLS, ReadIdleTimeout: 0, IdleConnTimeout: 20 * time.Second}}
 		if c.Logf == nil {
 			c.Logf = func(string, ...any) {}
 		}
@@ -116,6 +138,13 @@ func (p *partBody) Read(b []byte) (int, error) {
 	return n, err
 }
 
+func (c *Client) version() int {
+	if c.oldMux {
+		return 1
+	}
+	return 2
+}
+
 func (c *Client) session() (*smux.Session, error) {
 	c.init()
 	c.mu.Lock()
@@ -123,6 +152,7 @@ func (c *Client) session() (*smux.Session, error) {
 	if c.closed {
 		return nil, errClosed
 	}
+	c.last = time.Now()
 	if c.mux != nil && !c.mux.IsClosed() {
 		return c.mux, nil
 	}
@@ -132,7 +162,7 @@ func (c *Client) session() (*smux.Session, error) {
 	out := newQueue(1 << 20)
 	pr, pw := io.Pipe()
 	stop := func() { cancel(); out.Close(); pw.CloseWithError(errClosed); pr.CloseWithError(errClosed) }
-	mux, err := smux.Client(&pipeConn{r: pr, w: out, c: stop}, smuxConfig())
+	mux, err := smux.Client(&pipeConn{r: pr, w: out, c: stop}, smuxConfig(c.version()))
 	if err != nil {
 		stop()
 		return nil, err
@@ -185,6 +215,10 @@ func (c *Client) session() (*smux.Session, error) {
 		}
 	}()
 	c.mux = mux
+	if c.idle == 0 {
+		c.idle = 90 * time.Second
+	}
+	go c.hangUp(mux, c.idle)
 	return mux, nil
 }
 

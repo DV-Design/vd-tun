@@ -616,3 +616,39 @@ func TestSlowAppIsNotAFreeze(t *testing.T) {
 		t.Fatalf("the rest did not come: %d", n)
 	}
 }
+
+// The storage path joins as soon as the first wave has failed: with three dead paths tried one at a time it is the
+// second one tried, not the fourth, and it is not touched while the usual paths work.
+func TestSecondPathJoinsAfterFirstWave(t *testing.T) {
+	cores := map[string]*fakeCore{"d1": startCore(t, "dead", 0), "d2": startCore(t, "dead", 0), "d3": startCore(t, "dead", 0)}
+	h := newHarness(t, cores, func(p *selector.Policy) { p.RaceK = 1 })
+	polka := startCore(t, "ok", 0)
+	vs := []*selector.Variant{{ID: "polka", Tags: []string{"reserve"}, Port: polka.port(), Core: "fake", Via: true, Second: true}}
+	for id, c := range cores {
+		vs = append(vs, &selector.Variant{ID: id, Tags: []string{"ru-entry"}, Port: c.port(), Core: "fake"})
+	}
+	h.sel.SetVariants(vs)
+	c := h.socks(t, "example.com", 443, clientHello)
+	if n, _ := readAll(c, 5*time.Second); n != full {
+		t.Fatalf("%d bytes", n)
+	}
+	c.Close()
+	dead := 0
+	for _, d := range cores {
+		dead += int(d.accepts.Load())
+	}
+	if dead != 1 || polka.accepts.Load() != 1 {
+		t.Fatalf("dead paths tried %d times, polka %d", dead, polka.accepts.Load())
+	}
+
+	ok := startCore(t, "ok", 0)
+	h.sel.SetVariants(append(vs[:1:1], &selector.Variant{ID: "ok", Port: ok.port(), Core: "fake"}))
+	for i := 0; i < 5; i++ {
+		c := h.socks(t, "example.com", 443, clientHello)
+		readAll(c, 5*time.Second)
+		c.Close()
+	}
+	if polka.accepts.Load() != 1 {
+		t.Fatal("used although the usual path works")
+	}
+}

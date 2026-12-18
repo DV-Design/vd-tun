@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -461,6 +462,11 @@ func (f *Front) race(t *target, first []byte) *win {
 			n = p.MaxAttempts - attempts
 		}
 		wave := f.Sel.Wave(nid, n, tried)
+		if attempts > 0 { // the best paths gave nothing: the first reserve joins now, not after all the others
+			if id := f.Sel.Second(nid, tried); id != "" && !slices.Contains(wave, id) {
+				wave = append([]string{id}, wave[:min(len(wave), n-1)]...)
+			}
+		}
 		if len(wave) == 0 {
 			return nil
 		}

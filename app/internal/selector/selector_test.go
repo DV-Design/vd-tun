@@ -347,3 +347,52 @@ func TestReserve(t *testing.T) {
 		t.Fatal("the reserve hides that the usual paths fail")
 	}
 }
+
+// 0.4.6: the storage path comes right after the usual ones, before the other reserves, and is checked rarely.
+func TestSecond(t *testing.T) {
+	s := New([]*Variant{{ID: "ru-a", Port: 1}, {ID: "ru-b", Port: 2}, {ID: "call", Tags: []string{"reserve"}, Port: 3, Via: true, Prior: [2]float64{9, 1}},
+		{ID: "polka", Tags: []string{"reserve"}, Port: 4, Via: true, Second: true, Prior: [2]float64{1, 9}}}, DefaultPolicy(), filepath.Join(t.TempDir(), "state.json"))
+	for i := 0; i < 200; i++ {
+		if w := s.Wave("n", 4, nil); in(w, "polka") || in(w, "call") {
+			t.Fatalf("a reserve in the first wave: %v", w)
+		}
+		if w := s.Wave("n", 2, map[string]bool{"ru-a": true, "ru-b": true}); len(w) != 2 || w[0] != "polka" {
+			t.Fatalf("reserves in the wrong order: %v", w)
+		}
+	}
+	if s.Second("n", nil) != "polka" || s.Second("n", map[string]bool{"polka": true}) != "" {
+		t.Fatal("Second")
+	}
+	has := func(nid string, force bool) bool {
+		for _, v := range s.NeedsProbe(nid, force) {
+			if v.ID == "call" {
+				t.Fatal("a probe would start a call")
+			}
+			if v.ID == "polka" {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("n", true) || has("n", true) || has("n", false) {
+		t.Fatal("one check at the start, then a pause")
+	}
+	if !has("m", true) {
+		t.Fatal("another network is checked on its own")
+	}
+	s.checked["n polka"] -= 11 * 60
+	if has("n", false) || !has("n", true) {
+		t.Fatal("after 11 minutes only a forced check")
+	}
+	s.checked["n polka"] -= 61 * 60
+	s.Success("n", "polka", time.Second)
+	if has("n", false) {
+		t.Fatal("it has just worked: no check needed")
+	}
+	for i := 0; i < 3; i++ {
+		s.Failure("n", "polka", 1)
+	}
+	if s.Second("n", nil) != "" {
+		t.Fatal("offered while cooling")
+	}
+}
