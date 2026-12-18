@@ -19,17 +19,23 @@ Desktop (macOS, Windows) and Android.
   opens a "call" over UDP (STUN checks, RTP-looking packets, QUIC inside) with keys received through the VPN. New
   connections then go straight to the exit; when the boost stops, they go through the entry server again. The server
   side is not in this repository. On macOS the
-  boost is the "call" only; on Windows neither the reserve path nor the boost is used yet, as they have not been tried
+  boost is the "call" only; on Windows neither the call nor the boost is used yet, as they have not been tried
   on a real computer. Not tested inside Russia yet.
+- **Second reserve path: storage sync (0.4.5).** From outside it is the sync client of a cloud storage service: one
+  TLS connection with a short single-packet hello, HTTP/2, data in upload (PUT) and long-poll download (GET) requests
+  of a few megabytes, an HMAC token in each request; smux inside carries the device's connections. The site on the
+  same name is an ordinary storage login page to anybody else. Every user has a key of their own, made from a master
+  key and the user's name, so one user can be switched off without touching the others. Like the call, it is used only
+  when the ordinary paths fail; it also runs on Windows (a plain TLS connection, no socket tricks), though not tried on
+  a real PC yet. The client side is `app/sklad`; the server side is not in this repository.
 - **Sites through the tunnel.** Russian traffic goes direct, except for chosen sites that must go through
   the tunnel. Their list comes in the signed profile (`vpn_domains`), so it changes without a new app version.
 - **Settings from the profile.** The resolver asked through the tunnel (`dns`), the Russian zones and the
   resolver for Russian names, the GeoIP rule set and the check URLs come in the signed profile too; without them
   the app uses its built-in defaults. A UDP path (Hysteria2 with port hopping) is one more variant in the race.
-- **Anonymous summary, on by default since 0.3.11.** It can be turned off in the advanced settings, and the choice
-  is kept. At most every 6 hours the app sends the profile's server how many path checks passed, how long they took and how often connections froze, per kind of
-  network (mobile operator code, Wi-Fi, desktop). No addresses, sites, network names or profile token
-  (`app/internal/app/report.go`).
+- **Anonymous summary, always on since 0.4.4.** About every 10 minutes the app sends the profile's server how many
+  path checks passed, how long they took and how often connections froze, per kind of network (mobile operator code,
+  Wi-Fi, desktop). No addresses, sites, network names or profile token (`app/internal/app/report.go`).
 - **Android:** a VpnService with a round connect button and traffic (speed and totals for the session).
 - **Desktop:** a tray app with three modes: system proxy, whole computer (TUN), or configured apps only
   (SOCKS5/HTTP on 127.0.0.1:1080).
@@ -50,7 +56,8 @@ Desktop (macOS, Windows) and Android.
 | `app/internal/bundle`, `profile` | signed profiles, profile links |
 | `app/internal/update`, `version` | self-update: signed manifest, verified download; the app version |
 | `app/internal/tunhelper` | macOS root helper for whole-computer mode (Unix socket, one user) |
-| `app/vdcall` | client side of the reserve path and of the boost |
+| `app/vdcall` | client side of the call reserve path and of the boost |
+| `app/sklad` | client side of the storage-sync reserve path (tokens, part streams, smux) |
 | `app/mobile` | Go library for Android (gomobile) |
 | `app/cmd/tunnelgui` | desktop app with tray and window |
 | `app/cmd/tunnelapp` | headless controller |
