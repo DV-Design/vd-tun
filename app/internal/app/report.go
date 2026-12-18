@@ -25,11 +25,12 @@ import (
 // in real Russian networks, which our own checks from a datacenter cannot see.
 // Never in it: addresses, sites, network names or ids, the profile token. On a phone the kind of a mobile network is
 // the operator's public code (MCC-MNC, e.g. 250-01); a Wi-Fi or a computer's network is just "wifi" / "desktop".
-// It goes to the profile's server at most every 6 hours (the time of the last one is kept over restarts), directly first (that server is in Russia, so it can tell the
+// It goes to the profile's server about every 10 minutes (since 0.4.3; was 6 hours) (the time of the last one is kept over restarts), directly first (that server is in Russia, so it can tell the
 // operator from where the report came and forget the address at once), then through the tunnel.
 
 const (
-	reportEvery   = 6 * time.Hour
+	reportEvery   = 9 * time.Minute // with the 5-minute check below: a summary about every 10 minutes
+	reportCheck   = 5 * time.Minute
 	reportPath    = "/vdtun-report"
 	reportMaxRows = 200
 	shareFile     = "share_stats"
@@ -188,7 +189,7 @@ func (a *App) SetShareStats(on bool) {
 }
 
 func (a *App) reportLoop(ctx context.Context) {
-	for sleep(ctx, 10*time.Minute) {
+	for sleep(ctx, reportCheck) {
 		if !a.ShareStats() {
 			a.rep.take("")
 			continue
@@ -199,7 +200,7 @@ func (a *App) reportLoop(ctx context.Context) {
 	}
 }
 
-// reportDue: 6 hours since the last summary that was sent, also by an earlier run of the app: people who turn the VPN on
+// reportDue: reportEvery since the last summary that was sent, also by an earlier run of the app: people who turn the VPN on
 // for an hour are counted too.
 func (a *App) reportDue() bool {
 	st, err := os.Stat(filepath.Join(a.dir, sentFile))
