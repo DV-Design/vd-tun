@@ -396,3 +396,73 @@ func TestSecond(t *testing.T) {
 		t.Fatal("offered while cooling")
 	}
 }
+
+func TestSuccessEndsPauseButNotTheOneForFreezes(t *testing.T) {
+	s := newSel(t, false)
+	for i := 0; i < 6; i++ {
+		s.Failure("n", "ru-a", 1)
+	}
+	if s.arm("n", "ru-a").CoolUntil <= now() {
+		t.Fatal("no pause after failures")
+	}
+	s.Success("n", "ru-a", time.Second)
+	if s.arm("n", "ru-a").CoolUntil > now() {
+		t.Fatal("still put aside although it works")
+	}
+	s.Freeze("n", "ru-b", 14000, 9, time.Second)
+	if !s.Freeze("n", "ru-b", 14000, 9, time.Second) {
+		t.Fatal("no burst")
+	}
+	s.Success("n", "ru-b", time.Second) // a small check passes on a path that freezes
+	s.Fresh("n")
+	if s.arm("n", "ru-b").CoolUntil <= now() {
+		t.Fatal("a small check ended the pause for freezes")
+	}
+}
+
+func TestFailingPathIsCheckedRarely(t *testing.T) {
+	s := newSel(t, false)
+	probed := func() bool {
+		for _, v := range s.NeedsProbe("n", false) {
+			if v.ID == "ru-b" {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < 5; i++ {
+		s.Failure("n", "ru-b", 0.5)
+	}
+	if !probed() {
+		t.Fatal("nothing works here, but the checks have become rare")
+	}
+	s.Success("n", "ru-a", time.Second)
+	if probed() {
+		t.Fatal("checked again at once although another path works")
+	}
+	s.arm("n", "ru-b").LastFail = now() - 13*60 // 5 in a row: 12 minutes
+	if !probed() {
+		t.Fatal("not checked after the pause")
+	}
+	for i := 0; i < 90; i++ {
+		s.Failure("n", "ru-b", 0.5)
+	}
+	if p := s.probePause(s.arm("n", "ru-b").FailsRow); p != ProbeRare.Seconds() {
+		t.Fatalf("pause %v", p)
+	}
+	if len(s.NeedsProbe("n", true)) != 2 {
+		t.Fatal("a forced check must take every path")
+	}
+}
+
+func TestHold(t *testing.T) {
+	s := newSel(t, false)
+	s.Hold(true)
+	s.Failure("n", "ru-a", 1)
+	s.Freeze("n", "ru-a", 1, 1, 0)
+	s.Freeze("n", "ru-a", 1, 1, 0)
+	s.Hold(false)
+	if a := s.arm("n", "ru-a"); a.Losses != 0 || a.CoolUntil > now() {
+		t.Fatalf("counted while held: %+v", a)
+	}
+}

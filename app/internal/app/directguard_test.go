@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"tunnelapp/internal/bundle"
 	"tunnelapp/internal/front"
 	"tunnelapp/internal/selector"
 )
@@ -53,7 +54,7 @@ func newGuardRig(t *testing.T, directFreezes, allDead bool) *guardRig {
 	p := selector.DefaultPolicy()
 	p.AllowDirect = true
 	dir := t.TempDir()
-	a := &App{dir: dir, ctx: context.Background(), tel: &telemetry{path: filepath.Join(dir, "t.jsonl")}}
+	a := &App{dir: dir, ctx: context.Background(), payload: &bundle.Payload{}, tel: &telemetry{path: filepath.Join(dir, "t.jsonl")}}
 	a.Sel = selector.New(vs, p, filepath.Join(dir, "s.json"))
 	a.nid.Store("net1")
 	a.label.Store("test")

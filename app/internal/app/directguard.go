@@ -48,9 +48,21 @@ type directGuard struct {
 
 // onFrontEvent: telemetry, and the guard's view of real traffic.
 func (a *App) onFrontEvent(ev front.Event) {
-	a.tel.emit(ev)
 	kind, _ := ev["ev"].(string)
-	if kind != "freeze" && kind != "race_fail" {
+	switch kind {
+	case "race_win":
+		a.away.fails.Store(0)
+		if a.Away() {
+			a.comeBack("a connection went through")
+		}
+	case "race_fail", "conn_failed", "freeze":
+		a.noticeSleep()
+	}
+	a.tel.emit(ev)
+	if kind == "conn_failed" && a.away.fails.Add(1) >= awayFails {
+		a.background(func() { a.suspect(a.ctx) })
+	}
+	if kind != "freeze" && kind != "race_fail" || a.Away() {
 		return
 	}
 	vid, _ := ev["v"].(string)
@@ -149,6 +161,9 @@ func (a *App) DirectState() string {
 }
 
 func (a *App) startCheck(nid, why string) {
+	if a.Away() {
+		return
+	}
 	g := &a.guard
 	g.mu.Lock()
 	if g.checking {
@@ -173,7 +188,7 @@ func (a *App) guardLoop(ctx context.Context) {
 		case <-t.C:
 		}
 		nid := a.NetID()
-		if !a.AllowDirect() || !a.hasDirect() {
+		if !a.AllowDirect() || !a.hasDirect() || a.Away() {
 			continue
 		}
 		if down, _, recheck, _ := a.Sel.DirectDown(nid); down {
@@ -243,7 +258,7 @@ func (a *App) checkDirect(nid, why string) {
 			froze = froze || o.r.Froze
 		}
 	}
-	if ctx.Err() != nil || a.NetID() != nid { // stopped, or another network now: the result is not about it
+	if ctx.Err() != nil || a.NetID() != nid || a.Away() { // stopped, no network, or another network now: the result is not about it
 		return
 	}
 	down, _, _, _ := a.Sel.DirectDown(nid)

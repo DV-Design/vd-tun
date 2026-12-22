@@ -3,6 +3,8 @@ package profile
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -109,5 +111,29 @@ func TestSaveLoadPrivate(t *testing.T) {
 	Remove(d)
 	if _, err := Load(d); err == nil {
 		t.Fatal("still there after Remove")
+	}
+}
+
+// The first TLS message must fit into one packet: mobile operators in Russia let only the first one through.
+func TestHelloFitsOnePacket(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	n := make(chan int, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		h := make([]byte, 5)
+		io.ReadFull(c, h)
+		n <- 5 + int(h[3])<<8 + int(h[4])
+	}()
+	go (Link{URL: "https://x", Pin: "x"}).HTTPClient(nil).Get("https://" + ln.Addr().String() + "/")
+	if got := <-n; got > 1200 {
+		t.Fatalf("hello is %d bytes", got)
 	}
 }

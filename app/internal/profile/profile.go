@@ -98,7 +98,9 @@ func PinOf(c *x509.Certificate) string {
 }
 
 func (l Link) tlsConfig() *tls.Config {
-	c := &tls.Config{MinVersion: tls.VersionTLS12}
+	// Classic keys only: with the post-quantum one the first message takes two packets, and mobile operators in Russia
+	// let only the first of them through (seen at the server on MTS and MegaFon).
+	c := &tls.Config{MinVersion: tls.VersionTLS12, CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}}
 	if l.Pin == "" {
 		return c
 	}

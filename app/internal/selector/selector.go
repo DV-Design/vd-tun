@@ -44,10 +44,12 @@ type Arm struct {
 	Lat       float64 // seconds; 0 = unknown
 	FailsRow  int
 	CoolUntil float64
-	Wins      int
-	Losses    int
-	LastOK    float64
-	LastFail  float64
+	// BurstUntil: the pause after a burst of freezes; a check that passes does not end it.
+	BurstUntil float64 `json:",omitempty"`
+	Wins       int
+	Losses     int
+	LastOK     float64
+	LastFail   float64
 }
 
 type Freeze struct {
@@ -87,6 +89,7 @@ type Selector struct {
 	path     string
 	boost    bool               // the connection made by the server is up and checked
 	checked  map[string]float64 // network + second path -> its last check
+	hold     bool               // no network: failures are not counted
 }
 
 func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
@@ -221,6 +224,7 @@ func (s *Selector) Success(nid, vid string, lat time.Duration) {
 	a.Wins++
 	a.FailsRow = 0
 	a.LastOK = now()
+	a.CoolUntil = a.BurstUntil // it works: the pause for failures is over, the one for freezes is not (a small check passes there too)
 	l := lat.Seconds()
 	if a.Lat == 0 {
 		a.Lat = l
@@ -230,6 +234,9 @@ func (s *Selector) Success(nid, vid string, lat time.Duration) {
 }
 
 func (s *Selector) failureLocked(nid, vid string, w float64) {
+	if s.hold {
+		return
+	}
 	a := s.arm(nid, vid)
 	a.B += w
 	a.Losses++
@@ -238,6 +245,22 @@ func (s *Selector) failureLocked(nid, vid string, w float64) {
 	if a.FailsRow >= 3 {
 		mult := math.Min(8, math.Pow(2, float64(a.FailsRow-3)))
 		a.CoolUntil = now() + s.Policy.Cooldown.Seconds()*mult
+	}
+}
+
+// Hold: while there is no network (or the computer has just woken up) failures and freezes are not counted.
+func (s *Selector) Hold(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hold = on
+}
+
+// Fresh: the network is back; pauses for earlier failures are over, every path gets its chance at once.
+func (s *Selector) Fresh(nid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.net(nid).Arms {
+		a.CoolUntil, a.FailsRow = a.BurstUntil, 0
 	}
 }
 
@@ -251,6 +274,9 @@ func (s *Selector) Failure(nid, vid string, w float64) {
 func (s *Selector) Freeze(nid, vid string, bytes int64, records int, age time.Duration) (burst bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.hold {
+		return false
+	}
 	n := s.net(nid)
 	var tags []string
 	if v := s.variants[vid]; v != nil {
@@ -267,7 +293,8 @@ func (s *Selector) Freeze(nid, vid string, bytes int64, records int, age time.Du
 	}
 	if c >= s.Policy.BurstN {
 		a := s.arm(nid, vid)
-		a.CoolUntil = math.Max(a.CoolUntil, t+s.Policy.BurstCool.Seconds())
+		a.BurstUntil = t + s.Policy.BurstCool.Seconds()
+		a.CoolUntil = math.Max(a.CoolUntil, a.BurstUntil)
 		return true
 	}
 	return false
@@ -547,12 +574,23 @@ func (s *Selector) secondDueLocked(nid, id string, force bool) bool {
 	return true
 }
 
+// ProbeRare: a path that keeps failing while others work is checked more and more rarely, down to this.
+const ProbeRare = 15 * time.Minute
+
+func (s *Selector) probePause(failsRow int) float64 {
+	return math.Min(ProbeRare.Seconds(), s.Policy.ProbeEvery.Seconds()*math.Pow(2, float64(min(failsRow, 20)-3)))
+}
+
 // NeedsProbe lists allowed variants without a success within the probe interval (all if force).
 func (s *Selector) NeedsProbe(nid string, force bool) []*Variant {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []*Variant
 	tn := now()
+	works := false // something works here: no hurry with the paths that do not
+	for _, id := range s.order {
+		works = works || tn-s.arm(nid, id).LastOK <= 2*s.Policy.ProbeEvery.Seconds()
+	}
 	for _, id := range s.order {
 		v := s.variants[id]
 		if s.allowed(v) && v.Second {
@@ -564,7 +602,11 @@ func (s *Selector) NeedsProbe(nid string, force bool) []*Variant {
 		if !s.allowed(v) || v.Via { // checked by their own means; a probe would start a call
 			continue
 		}
-		if force || tn-s.arm(nid, id).LastOK > s.Policy.ProbeEvery.Seconds() {
+		a := s.arm(nid, id)
+		if !force && works && a.FailsRow >= 3 && tn-a.LastFail < s.probePause(a.FailsRow) {
+			continue
+		}
+		if force || tn-a.LastOK > s.Policy.ProbeEvery.Seconds() {
 			out = append(out, v)
 		}
 	}

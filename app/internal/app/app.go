@@ -85,6 +85,7 @@ type App struct {
 	dt          directTest
 	guard       directGuard
 	boost       boost
+	away        away
 }
 
 // Logf writes one log line; line breaks in the values (from a server or a link) cannot forge extra lines.
@@ -115,7 +116,11 @@ func New(cfg Config) (*App, error) {
 	a.boost.kick = make(chan struct{}, 1)
 	a.tel = &telemetry{path: filepath.Join(dir, "telemetry.jsonl")}
 	a.rep = newReportAgg()
-	a.tel.on = func(ev front.Event) { a.rep.add(a.NetID(), ev) }
+	a.tel.on = func(ev front.Event) {
+		if ok, _ := ev["ok"].(bool); ok || !a.Away() { // without a network failures are not the paths' fault
+			a.rep.add(a.NetID(), ev)
+		}
+	}
 	a.Cores = cores.New(dir, cfg.SingBox, cfg.Xray, cfg.BasePort, func(s string) { Logf("%s", s) })
 	a.variants = a.Cores.Assign(p.Variants)
 	if len(a.variants) == 0 && p.Active() {
@@ -126,7 +131,7 @@ func New(cfg Config) (*App, error) {
 	a.nid.Store(nid)
 	a.label.Store(label)
 	a.Sel.Touch(nid, label)
-	a.Front = &front.Front{Sel: a.Sel, NetID: a.NetID, Log: func(s string) { Logf("%s", s) }, Emit: a.onFrontEvent,
+	a.Front = &front.Front{Sel: a.Sel, NetID: a.NetID, Log: func(s string) { Logf("%s", s) }, Emit: a.onFrontEvent, Tries: a.tries,
 		Direct: func(host string) bool { return a.proxyMode.Load() && sysproxy.IsRU(host) }}
 	return a, nil
 }
@@ -426,7 +431,9 @@ func (a *App) SetMode(m string) error {
 func (a *App) Stop() {
 	a.SetMode(ModeOff)
 	if a.cancel != nil {
+		a.away.mu.Lock() // nothing new starts to wait for the network after this
 		a.cancel()
+		a.away.mu.Unlock()
 	}
 	if a.ln != nil {
 		a.ln.Close()
@@ -456,8 +463,16 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // out or the id given by the platform changes.
 func (a *App) watchNetwork(ctx context.Context) {
 	addr, given, looked := outAddr(a.outProbe()), netid.Given(), time.Now()
+	a.away.tick.Store(time.Now().UnixMilli())
+	none := 0
 	for sleep(ctx, time.Second) {
+		a.noticeSleep()
 		x, g := outAddr(a.outProbe()), netid.Given()
+		if x != "" {
+			none = 0
+		} else if none++; none == 2 {
+			a.goAway("no address")
+		}
 		moved := x != addr || g != given
 		if !moved && time.Since(looked) < 10*time.Second {
 			continue
@@ -496,7 +511,8 @@ func (a *App) outProbe() string {
 	return "1.1.1.1:53"
 }
 
-func (a *App) probeOne(v *selector.Variant) {
+// probeOne checks a path. A failure is only returned: whether it is the path's fault is decided after the whole round.
+func (a *App) probeOne(v *selector.Variant) bool {
 	proxy, _ := url.Parse(fmt.Sprintf("socks5h://127.0.0.1:%d", v.Port))
 	tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
 	defer tr.CloseIdleConnections()
@@ -512,28 +528,48 @@ func (a *App) probeOne(v *selector.Variant) {
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 	}
-	nid := a.NetID()
 	if ok {
-		a.Sel.Success(nid, v.ID, ttfb)
-	} else {
-		a.Sel.Failure(nid, v.ID, 0.5)
+		a.Sel.Success(a.NetID(), v.ID, ttfb)
+		a.tel.emit(front.Event{"ev": "probe", "v": v.ID, "ok": true, "ttfb_ms": ttfb.Milliseconds()})
 	}
-	a.tel.emit(front.Event{"ev": "probe", "v": v.ID, "ok": ok, "ttfb_ms": ttfb.Milliseconds()})
+	return ok
 }
 
 func (a *App) probeAll(ctx context.Context, force bool) {
-	todo := a.Sel.NeedsProbe(a.NetID(), force)
+	if a.Away() {
+		return // checked when the network is back
+	}
+	nid, times := a.NetID(), a.away.times.Load()
+	todo := a.Sel.NeedsProbe(nid, force)
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var failed []string
 	for _, v := range todo {
 		if ctx.Err() != nil {
 			break
 		}
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(v *selector.Variant) { defer wg.Done(); defer func() { <-sem }(); a.probeOne(v) }(v)
+		go func(v *selector.Variant) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if !a.probeOne(v) {
+				mu.Lock()
+				failed = append(failed, v.ID)
+				mu.Unlock()
+			}
+		}(v)
 	}
 	wg.Wait()
+	a.noticeSleep()
+	if len(failed) > 0 && (a.away.times.Load() != times || a.NetID() != nid || len(failed) == len(todo) && a.suspect(ctx)) {
+		return // slept, no network or another one: the failures say nothing about the paths
+	}
+	for _, id := range failed {
+		a.Sel.Failure(nid, id, 0.5)
+		a.tel.emit(front.Event{"ev": "probe", "v": id, "ok": false, "ttfb_ms": int64(0)})
+	}
 	if a.Sel.Exhausted(a.NetID()) {
 		Logf("all variants failing in this network: asking for new tactics")
 		a.tel.emit(front.Event{"ev": "exhausted"})

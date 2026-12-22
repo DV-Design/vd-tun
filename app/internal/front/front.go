@@ -37,7 +37,9 @@ type Front struct {
 	Emit  func(Event)
 	// Direct, when set and true for the target host, sends the connection straight out, not through a path
 	// (system proxy mode: Russian sites; the OS bypass list cannot hold "*.ru except ...").
-	Direct  func(host string) bool
+	Direct func(host string) bool
+	// Tries, when set: how many paths this connection may try (most, or one wave); it may wait for the network first.
+	Tries   func(most, wave int) int
 	Active  atomic.Int64
 	Total   atomic.Int64
 	Failed  atomic.Int64
@@ -454,12 +456,17 @@ func (f *Front) race(t *target, first []byte) *win {
 		k = 1
 	}
 	_, wait := f.Sel.Timing(nid, len(first) > 0 && first[0] == 0x16)
+	most := p.MaxAttempts
+	if f.Tries != nil {
+		most = f.Tries(most, k)
+		nid = f.NetID() // it may have waited for another network
+	}
 	tried := map[string]bool{}
 	attempts := 0
-	for attempts < p.MaxAttempts {
+	for attempts < most {
 		n := k
-		if p.MaxAttempts-attempts < n {
-			n = p.MaxAttempts - attempts
+		if most-attempts < n {
+			n = most - attempts
 		}
 		wave := f.Sel.Wave(nid, n, tried)
 		if attempts > 0 { // the best paths gave nothing: the first reserve joins now, not after all the others
@@ -505,8 +512,9 @@ func (f *Front) race(t *target, first []byte) *win {
 				r.w.conn.Close()
 			case winner == nil || !errors.Is(r.err, context.Canceled):
 				if !errors.Is(r.err, context.Canceled) {
-					f.Sel.Failure(nid, r.vid, 1)
+					// the event first: whoever hears it may know that the computer has just woken up
 					f.Emit(Event{"ev": "race_fail", "v": r.vid, "port": t.port, "err": short(r.err)})
+					f.Sel.Failure(nid, r.vid, 1)
 				}
 			}
 		}
