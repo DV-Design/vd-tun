@@ -28,7 +28,9 @@ Desktop (macOS, Windows) and Android.
   key and the user's name, so one user can be switched off without touching the others. Since 0.4.6 it is
   the second path in line: it joins a connection's race as soon as the first wave of ordinary paths has failed, is
   checked at the start, in a new network and then once an hour, and hangs up after 90 seconds without connections. smux
-  version 2 gives every connection its own window, so one slow download no longer holds the others. It also runs on
+  version 2 gives every connection its own window, so one slow download no longer holds the others. Since 0.4.8
+  a connection that has died silently is replaced within seconds, parts follow each other without pauses, and small
+  pieces carry random padding. It also runs on
   Windows (a plain TLS connection, no socket tricks), though not tried on a real PC yet. The client side is `app/sklad`;
   the server side is not in this repository.
 - **Sites through the tunnel.** Russian traffic goes direct, except for chosen sites that must go through

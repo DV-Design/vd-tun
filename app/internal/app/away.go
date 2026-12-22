@@ -114,6 +114,7 @@ func (a *App) comeBack(why string) {
 	a.away.mu.Unlock()
 	Logf("the network is back: %s", why)
 	if a.ctx.Err() == nil {
+		a.renewCarriers()
 		a.kickBoost()
 		a.background(func() { a.probeAll(a.ctx, false) })
 	}

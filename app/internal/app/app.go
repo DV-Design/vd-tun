@@ -481,6 +481,7 @@ func (a *App) watchNetwork(ctx context.Context) {
 		nid, label := netid.Current()
 		if nid == a.NetID() {
 			if moved && x != "" { // the same network, but the old connections are gone
+				a.renewCarriers()
 				a.kickBoost()
 			}
 			continue
@@ -494,6 +495,7 @@ func (a *App) watchNetwork(ctx context.Context) {
 		a.nid.Store(nid)
 		a.label.Store(label)
 		a.tel.emit(front.Event{"ev": "network", "net": nid})
+		a.renewCarriers()
 		go a.probeAll(ctx, true)
 		a.kickDirectCheck()
 	}

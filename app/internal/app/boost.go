@@ -161,6 +161,19 @@ func (a *App) setCarriers(vs []bundle.Variant) {
 	b.carriers = keep
 }
 
+// renewCarriers: the network has changed or the computer has slept; the old connections are probably dead.
+func (a *App) renewCarriers() {
+	a.boost.mu.Lock()
+	defer a.boost.mu.Unlock()
+	for _, c := range a.boost.carriers {
+		if cl := c.cl.Load(); cl != nil {
+			if r, ok := (*cl).(interface{ Renew() }); ok {
+				r.Renew()
+			}
+		}
+	}
+}
+
 func (a *App) closeCarriers() {
 	a.boost.mu.Lock()
 	defer a.boost.mu.Unlock()
